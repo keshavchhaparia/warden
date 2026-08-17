@@ -286,8 +286,17 @@ Do not output DONE: yet — round 1 is investigation only.
 ```
 
 Round 1 is mechanical to detect — no judgment involved — so poll it directly
-yourself (grep each pane's capture for a `POSITION:` line) rather than
-invoking Otto for it. Once every included window has posted `POSITION:`:
+yourself rather than invoking Otto for it. **Grep for `⏺.*POSITION:`, not
+bare `POSITION:`** — the protocol text you just sent contains the literal
+string `POSITION:` (it has to, to tell the colleague what to output), so
+it's sitting in that window's own pane the instant the prompt is pasted,
+before any real investigation happens. A bare grep matches that echo
+immediately and reports "posted" for work that hasn't started — confirmed
+live, this is not a hypothetical. The `⏺ ` glyph only ever prefixes genuine
+assistant output, never pasted-in prompt text, so anchoring on it can't
+match the echo. Same rule for `QUESTION:`/`DONE:` in the standard protocol
+below and in Otto's own polling in Step 5. Once every included window has
+really posted `POSITION:`:
 
 1. **Consolidate.** Read all posted positions and merge them into one deduped
    question list, tagged by colleague (a question two colleagues both raised

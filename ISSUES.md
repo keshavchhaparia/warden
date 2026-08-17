@@ -135,13 +135,24 @@ never matches. This produced a false "nobody has posted yet" read for
 several minutes while three of the four colleagues had, in fact, already
 complied correctly.
 
-**Fixed**: drop the `^` anchor; match `POSITION:`/`QUESTION:`/`DONE:`
-anywhere in the captured tail rather than requiring it to be the first
-character of a line. Trade-off: this can also false-positive if a
-specialist's *own instructions* (echoed back into the pane, e.g. a
-correction message that quotes the marker format) contain the literal marker
-string — which did in fact happen later in the same run (`QUESTION:` matched
-inside an instruction telling the specialist to use `QUESTION:` if needed,
-not inside a real question). Mitigation used: only grep the last N lines of
-fresh output after a known point, and always read the actual surrounding
-text before trusting a match — don't act on the grep result alone.
+**First fix, incomplete**: drop the `^` anchor; match `POSITION:`/
+`QUESTION:`/`DONE:` anywhere in the captured tail rather than requiring it
+to be the first character of a line. This traded the false-negative for a
+false-positive, and the trade landed badly: the council protocol prompt
+itself *contains the literal marker string* ("output a line starting
+exactly with 'POSITION:'...") — every window's pane has that text sitting
+in its own scrollback from the moment the prompt is sent, before either
+colleague has done anything. A plain unanchored grep matches that instantly.
+Confirmed live on a second real run: a monitor reported both colleagues
+"posted" within seconds of sending the prompt, before either had actually
+investigated anything — pure false positive, would have led straight into
+consolidating and asking the human questions from a prompt template, not
+from real findings.
+
+**Actually fixed**: anchor on Claude Code's own `⏺ ` turn-start glyph
+instead of the marker text alone — `grep -E "⏺.*POSITION:"` (same pattern
+for `QUESTION:`/`DONE:`). The glyph only ever precedes genuine assistant
+output; pasted-in prompt text sitting in the pane has no glyph in front of
+it, so this can't match an echoed instruction. Confirmed live: correctly
+reports "not yet" immediately after sending the prompt, and correctly flips
+to true once a colleague's real turn actually contains the marker.
