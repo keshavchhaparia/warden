@@ -157,30 +157,73 @@ Every specialist window, in either session, follows the same recipe, except
 `<workdir>` is **not** `<projectRoot>` — it's whichever worktree that window
 owns (integration worktree for all of stage 1 plus Quinn/Victor/Nora/Cipher
 in stage 2; the dedicated backend/frontend worktree for Deacon/Wren
-respectively). To start window `<name>` in session `<session>` running
-persona `<agent-file>`:
+respectively).
+
+**Enforce the persona's tool restriction for real, not just in prose.** Read
+`<agent-file>`'s frontmatter `tools:` line and pass it verbatim via
+`--tools`. A read-only colleague (Rex/Ivy/Silo/Victor/Nora/Cipher/Otto) with
+no `Write`/`Edit`/`Bash` in that list must actually be launched without
+them — a live `claude` process started with plain `claude` (no flags) has
+every tool available regardless of what its persona's "Boundaries" section
+says, so the frontmatter line is decorative unless you pass it through here.
+Confirmed live: `claude --tools "Read,Grep,Glob"` genuinely cannot write a
+file — Claude reports it has no tool capable of it, not just declines to.
 
 ```bash
 tmux new-window -t <session> -n <name> -c <workdir>
-tmux send-keys -t <session>:<name> "claude" Enter
-sleep 2   # let the CLI finish initializing before the first message
+tmux send-keys -t <session>:<name> 'claude --tools "<verbatim tools: value from agent-file frontmatter>"' Enter
 ```
 
 (For the very first window of a session, use `tmux new-session -d -s
 <session> -n <name> -c <workdir>` instead of `new-window`.)
 
-Then send the actual task as the first message. Build it by reading
-`~/.claude/agents/<agent-file>.md`, taking everything **after** the
-frontmatter (the persona's full system prompt — don't paraphrase it, paste it
-in full), and appending the task-specific context and whichever protocol
-applies (council protocol below, or the standard one). For any window that
-writes files (Deacon, Wren, Quinn), also append an explicit commit
-instruction — their personas are shared with `build-feature`, which doesn't
-use branches this way, so the commit step has to come from here, not from
-the persona itself:
+**Handle the first-time-directory trust prompt before anything else.** Every
+worktree is a brand-new path Claude Code has never seen, so the very first
+`claude` launch in it blocks on a "Do you trust this folder?" screen — an
+unhandled `sleep` before pasting the real prompt is how a window's first
+message gets silently eaten (confirmed root cause of a real failure: one
+worktree's launch cleared this prompt by chance, a sibling one didn't, and
+that window just sat there indefinitely with nothing sent). Trust appears to
+be cached per directory, not per process — when multiple windows share one
+worktree (all four council windows share the integration worktree), only
+the first one needs this; each **new** worktree path still needs its own.
+Poll for readiness instead of trusting a fixed delay:
 
 ```bash
-tmux send-keys -t <session>:<name> "$(cat <<'PROMPT'
+for i in $(seq 1 20); do
+  pane=$(tmux capture-pane -t <session>:<name> -p -S -15)
+  if echo "$pane" | grep -q "trust this folder"; then
+    tmux send-keys -t <session>:<name> Enter   # accepts the default "Yes, I trust this folder"
+  elif echo "$pane" | grep -qE '❯|Try "'; then
+    break   # at a real, ready prompt
+  fi
+  sleep 1
+done
+```
+
+Then send the actual task as the first message via a buffer paste, not
+`send-keys` with the text inlined — a persona body plus contract/task
+context is long, multi-paragraph, and can contain quotes/backticks that are
+fragile to pass as a literal shell argument. Build the full prompt (persona
+body **after** the frontmatter — don't paraphrase it — plus the
+task-specific context below plus whichever protocol applies) into a file,
+then:
+
+```bash
+tmux load-buffer -b <name>_buf <prompt-file>
+tmux paste-buffer -b <name>_buf -t <session>:<name>
+sleep 1
+tmux send-keys -t <session>:<name> Enter
+sleep 2
+tmux send-keys -t <session>:<name> Enter   # confirmed necessary sometimes: the first Enter can land before the UI has finished accepting the paste and gets swallowed — a second one is harmless if the first already worked
+```
+
+Prompt file content, for any window that writes files (Deacon, Wren, Quinn)
+also appending an explicit commit instruction — their personas are shared
+with `build-feature`, which doesn't use branches this way, so the commit
+step has to come from here, not from the persona itself:
+
+```
 <full body of ~/.claude/agents/<agent-file>.md, everything after the frontmatter>
 
 ---
@@ -192,9 +235,11 @@ Before emitting DONE:, stage and commit everything you changed on the current
 branch with a clear message. An uncommitted DONE: is not actually done.
 
 <PROTOCOL — see below>
-PROMPT
-)" Enter
 ```
+
+After sending, capture the pane once and confirm it actually shows the
+prompt content and a working/thinking indicator, not still an empty input
+box — don't assume a send succeeded just because the commands didn't error.
 
 Every window's full transcript is its own log — read it directly with
 `tmux capture-pane -t <session>:<name> -p -S -2000` whenever you need a

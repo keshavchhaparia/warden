@@ -54,13 +54,50 @@ surfaced at the time, the window just sat at an empty shell/welcome prompt
 indefinitely while the other three proceeded normally. Only caught by
 manually capturing every pane before trusting the batch had worked.
 
-**Not yet fixed structurally** — worked around by verifying each window's
-pane content actually changed after every send, and retrying individually
-on the one that didn't. `SKILL.md`'s polling loop's existing stall-detection
-("no change across several consecutive polls") would eventually have caught
-this too, just slower. Worth hardening the initial spawn step itself to
-verify (e.g. check for the Claude Code welcome banner in the pane) rather
-than trusting a fixed `sleep` before the first paste.
+**Root cause confirmed** (found while validating the mechanism a second
+time): every worktree is a brand-new directory Claude Code has never seen,
+so the very first `claude` launch in it blocks on a "Do you trust this
+folder?" prompt before accepting any real input. The four council windows
+all shared one worktree (the integration worktree), so only the first of
+them actually hit this screen — apparently absorbed harmlessly by the
+existing `sleep` + first send. The two build-phase windows each got their
+**own new** worktree (backend, frontend) — one window's timing happened to
+clear the trust prompt, the other's paste landed while the prompt was still
+up and was lost. Trust appears to be cached per-directory, not per-process.
+
+**Fixed**: `SKILL.md`'s window-start recipe now polls the pane for the trust
+prompt and sends `Enter` to accept it (harmless no-op if the prompt never
+appeared) before proceeding, instead of trusting a fixed `sleep`. Also
+switched the actual prompt delivery from `send-keys` with the text inlined
+as a shell argument to `load-buffer`/`paste-buffer`, and added a second
+defensive `Enter` after paste — observed empirically that a lone `Enter`
+right after a paste sometimes doesn't register (swallowed by a UI
+transition still settling), and a redundant second one is harmless.
+
+## 5. Persona tool restrictions were prose-only, not enforced
+
+Every read-only colleague/reviewer persona (Rex, Ivy, Silo, Victor, Nora,
+Cipher, Otto) declares a restricted `tools:` list in its frontmatter and a
+"Boundaries" section saying it never writes application code. In `swarm`'s
+tmux execution model this was **never actually enforced** — each window is
+a plain `claude` process with every tool available by default; the
+frontmatter's `tools:` field only gets enforced by the harness when a
+persona runs through the proper Agent/Task subagent mechanism (as
+`build-feature`'s headless `Workflow` does), not when its prompt is just
+pasted into a freshly-launched CLI session. Nothing was technically stopping
+Rex from running `Write` if he'd decided to, despite his own instructions
+saying he can't.
+
+**Fixed**: confirmed `claude --tools "Read,Grep,Glob"` (a real CLI flag,
+`claude --help`) genuinely restricts the session — asked to write a file,
+Claude reported `WRITE_BLOCKED` because "there is no Write, Edit, or Bash
+tool exposed to me here," not merely declining. `SKILL.md`'s window-start
+recipe now passes each persona's frontmatter `tools:` value straight through
+via `--tools` when launching that window, so the boundary is real. Caveat
+confirmed at the same time: `--tools` only restricts *built-in* tools —
+any connected MCP/third-party tools remain reachable regardless. Not a
+practical issue for personas that never reference them, but worth knowing
+if a future persona's boundary needs to exclude a connected integration too.
 
 ## 4. Anchored marker-detection regex misses Claude Code's own turn glyph
 
