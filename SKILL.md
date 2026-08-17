@@ -191,13 +191,24 @@ flags — neither is enforced by default:
   This is not optional for Cipher's window; treat a missing `--model` there
   as a bug in the launch, not a detail.
 
+**Size the window generously at creation — this cannot be fixed later.**
+Claude Code's TUI draws in the terminal's alternate screen buffer, which
+tmux does not record into scrollback at all: `capture-pane -S -N` for any N
+only ever returns what currently fits in the pane's visible rows, and
+anything that has scrolled past is gone permanently, not just hard to
+retrieve. Confirmed live: `history_size` was `0` on every window despite a
+`2000`-line `history_limit`. A long response (a risk-register table, a full
+implementation report) can easily exceed a default-sized pane before you
+ever poll it. Set an explicit large size on every window so this practically
+never happens:
+
 ```bash
-tmux new-window -t <session> -n <name> -c <workdir>
+tmux new-window -t <session> -n <name> -c <workdir> -x 220 -y 3000
 tmux send-keys -t <session>:<name> 'claude --tools "<verbatim tools: value from agent-file frontmatter>"<append --model <verbatim model: value> only if the frontmatter has one>' Enter
 ```
 
 (For the very first window of a session, use `tmux new-session -d -s
-<session> -n <name> -c <workdir>` instead of `new-window`.)
+<session> -n <name> -c <workdir> -x 220 -y 3000` instead of `new-window`.)
 
 **Handle the first-time-directory trust prompt before anything else.** Every
 worktree is a brand-new path Claude Code has never seen, so the very first
@@ -286,17 +297,28 @@ Do not output DONE: yet — round 1 is investigation only.
 ```
 
 Round 1 is mechanical to detect — no judgment involved — so poll it directly
-yourself rather than invoking Otto for it. **Grep for `⏺.*POSITION:`, not
-bare `POSITION:`** — the protocol text you just sent contains the literal
-string `POSITION:` (it has to, to tell the colleague what to output), so
-it's sitting in that window's own pane the instant the prompt is pasted,
-before any real investigation happens. A bare grep matches that echo
-immediately and reports "posted" for work that hasn't started — confirmed
-live, this is not a hypothetical. The `⏺ ` glyph only ever prefixes genuine
-assistant output, never pasted-in prompt text, so anchoring on it can't
-match the echo. Same rule for `QUESTION:`/`DONE:` in the standard protocol
-below and in Otto's own polling in Step 5. Once every included window has
-really posted `POSITION:`:
+yourself rather than invoking Otto for it, but **don't grep the raw pane
+text for the marker directly** — two real failure modes confirmed live:
+
+- **False positive**: the protocol text you just sent contains the literal
+  string `POSITION:` (it has to, to tell the colleague what to output), so
+  it's sitting in that window's pane the instant the prompt is pasted,
+  before any real investigation happens. A bare grep matches that echo
+  immediately.
+- **False negative**: anchoring on the `⏺ ` turn-glyph (`grep -E
+  "⏺.*POSITION:"`) fixes the above for a marker that opens a turn, but
+  `DONE:` is a *closing* marker at the end of a long report — by the time
+  it's written, the glyph that started the same turn is many lines above,
+  and grep matches per line, so glyph-and-marker-on-one-line never matches.
+
+**What actually works**: capture the pane, find the line number of the
+*last* `⏺` occurrence, then search only from that line to the end for the
+marker (not requiring same-line adjacency). Before any `⏺` exists yet in the
+capture, correctly report "nothing yet" (a pasted-but-unanswered prompt has
+no glyph at all). Once a turn has started, the marker is found regardless
+of how far below the glyph it lands. Same technique for `QUESTION:`/`DONE:`
+in the standard protocol below and in Otto's own polling in Step 5. Once
+every included window has really posted `POSITION:` this way:
 
 1. **Consolidate.** Read all posted positions and merge them into one deduped
    question list, tagged by colleague (a question two colleagues both raised
@@ -311,10 +333,17 @@ really posted `POSITION:`:
    further rounds — capped at 2 more rounds total before you tell the
    colleagues to finalize with what they have and flag remaining gaps as
    open questions in their section instead of blocking further.
-4. **Mara finalizes.** Once Rex/Ivy/Silo have each sent their finished
-   section text (via their own `DONE:`) and Mara has synthesized them into
-   `CONTRACT.md` per her "Council mode" instructions, her `DONE:` closes the
-   stage.
+4. **Mara finalizes — but only after you've actually delivered the
+   material.** Windows share no memory with each other. Telling Mara to
+   "fold in Ivy's section" without pasting Ivy's actual finished text into
+   Mara's window gives her nothing to fold in — confirmed live: Mara
+   correctly refused to fabricate it and left an explicit placeholder rather
+   than invent content, which is the right call on her part but means the
+   contract isn't actually done. Once Rex/Ivy/Silo have each sent their
+   finished section text (via their own `DONE:`), copy each one's actual
+   section content into a message and paste it into Mara's window
+   *before or alongside* asking her to finalize. Her `DONE:` (with a real
+   completed `CONTRACT.md`, not a placeholder) closes the stage.
 
 **Standard protocol** (round 2+, and every window in stage 2):
 

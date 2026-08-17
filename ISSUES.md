@@ -149,10 +149,69 @@ investigated anything — pure false positive, would have led straight into
 consolidating and asking the human questions from a prompt template, not
 from real findings.
 
-**Actually fixed**: anchor on Claude Code's own `⏺ ` turn-start glyph
-instead of the marker text alone — `grep -E "⏺.*POSITION:"` (same pattern
-for `QUESTION:`/`DONE:`). The glyph only ever precedes genuine assistant
-output; pasted-in prompt text sitting in the pane has no glyph in front of
-it, so this can't match an echoed instruction. Confirmed live: correctly
-reports "not yet" immediately after sending the prompt, and correctly flips
-to true once a colleague's real turn actually contains the marker.
+**Actually fixed, then found still-incomplete on the very next run**: anchor
+on Claude Code's own `⏺ ` turn-start glyph — `grep -E "⏺.*POSITION:"`. Works
+for a marker that's the first thing said in a turn (`POSITION:` always is).
+Fails for `DONE:`, which is a *closing* marker at the end of a long,
+multi-paragraph report — by the time the model writes `DONE:`, the glyph
+that opened that same turn is many lines earlier, and grep matches per line,
+so `glyph.*DONE:` never matches within one line. Confirmed live: Ivy had
+genuinely finished (visible `DONE:` at the end of her risk register) while
+this exact check reported "not yet" the whole time.
+
+**Properly fixed**: don't require the glyph and the marker on the same
+line — find the *last* `⏺` line in the capture, then search everything
+from that line to the end of the pane for the marker, not just that one
+line. A prompt that's merely been pasted in (not yet responded to) has no
+glyph at all, so this still correctly reports "nothing yet" before any real
+turn starts; once a turn has started, the marker is found regardless of how
+many lines separate it from the glyph that opened the turn.
+
+## 7. `tmux capture-pane -S` cannot see anything that has scrolled past — Claude Code's TUI keeps zero real scrollback
+
+The single biggest structural finding of the second validation run.
+`tmux list-panes -F "history_size=#{history_size} history_limit=#{history_limit}"`
+showed `history_size=0` with `history_limit=2000` on every council window —
+despite a generous configured limit, tmux had recorded *zero* lines of
+actual scrollback. Root cause: Claude Code's TUI draws in the terminal's
+alternate screen buffer (the same mechanism `vim`/`htop`/`less` use), and
+tmux does not push alt-screen output into history — `capture-pane -S -N`
+for any N only ever returns whatever currently fits in the pane's visible
+rows (38 in a `170x38` pane, 24 in an `80x24` one). Anything that scrolled
+past that is **permanently gone**, not just hard to reach — no `-S` value
+recovers it. This is why issue #4's "search the whole tail" fixes only work
+up to the pane's actual height; a long enough response (Ivy's risk-register
+table alone was longer than 38 rows) pushes its own opening lines out of
+any capturable window before you ever poll.
+
+**Mitigation, not a full fix**: size windows generously *at creation time*
+(`tmux new-window`/`new-session` accepts `-x`/`-y`; used `-y 3000` in
+testing) so a normal response is unlikely to ever fill the visible area.
+Confirmed this must happen at creation — resizing a pane that already has
+content does not retroactively recover anything already lost, though it
+does stop future loss from that point on. `SKILL.md`'s window-start recipe
+should set an explicit large `-y` on every `new-window`/`new-session` call;
+not yet propagated there as of this writing. There is no way to get real
+scrollback back short of not using the alternate screen at all, which isn't
+something this skill controls (that's Claude Code's own TUI).
+
+## 8. Telling a colleague to "include X's section" doesn't work — windows share no memory
+
+Told Mara to "finalize CONTRACT.md, folding in Ivy's section" without
+actually pasting Ivy's finished text into Mara's window. Mara correctly
+refused to fabricate it — she left an explicit placeholder noting the
+section "was not actually delivered into my context in this thread" rather
+than inventing content or silently dropping the instruction. Good discipline
+on her part; a real gap in the orchestration logic on the human/orchestrator
+side: each tmux window is a fully isolated `claude` process with zero shared
+context — an instruction that references another window's output by name is
+meaningless unless that output is actually delivered into the target
+window's own conversation.
+
+**Fixed procedurally, not yet worded into `SKILL.md`**: the orchestrator
+must paste each colleague's actual finished section text into Mara's window
+before or alongside asking her to finalize — never just reference it by
+name and assume she has it. Worth adding to Step 4's consolidation
+instructions explicitly, since it's an easy mistake to repeat (it read as
+obviously correct to write "folding in Ivy's section" without noticing nothing
+had actually carried her text across).
