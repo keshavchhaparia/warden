@@ -274,6 +274,16 @@ After sending, capture the pane once and confirm it actually shows the
 prompt content and a working/thinking indicator, not still an empty input
 box — don't assume a send succeeded just because the commands didn't error.
 
+**One window per shell call, never two.** Confirmed live, repeatedly:
+issuing `tmux` commands for two *different* windows back to back in the
+same shell invocation intermittently drops or garbles the second target
+(`can't find pane: ...`, even though the window genuinely exists and the
+identical command works fine reissued alone). Multiple commands aimed at
+the *same* window in one call are fine — it's switching targets mid-call
+that's unreliable. When starting or messaging N windows, that's N separate
+calls, each verified with a `capture-pane` before moving to the next —
+slower, but it hasn't failed once done this way.
+
 Every window's full transcript is its own log — read it directly with
 `tmux capture-pane -t <session>:<name> -p -S -2000` whenever you need a
 snapshot; there's no separate log file to keep in sync.

@@ -1,39 +1,164 @@
 # Issues found running this end to end
 
-Found on the first real run of this skill's council mechanism (task: adding
-a `/health` endpoint + status badge to a throwaway scratch app, 2026-08-17).
-All are concrete and reproduced live, not theoretical. Naming note: this
-project was called `warroom`/the skill `swarm` at the time these were found
-and fixed — renamed to Warden shortly after. Literal captured terminal
-output below (error messages, branch names) still shows the old names; they
-were real at the moment of capture. Everything else refers to the current
-name.
+Two real validation runs against a throwaway scratch app (health-check
+endpoint+badge; a `/echo` endpoint+form, taken all the way through Review),
+2026-08-17. Every issue below is concrete and reproduced live — none are
+theoretical or "might happen." Naming note: this project was called
+`warroom`/the skill `swarm` when the first several issues were found and
+fixed — renamed to Warden partway through. Literal captured terminal output
+below (error messages, old branch names) keeps the old names since it's a
+real capture from that moment; everything else refers to the current name.
 
-## 1. Mara does not reliably emit the literal `POSITION:`/`DONE:` marker
+## Index
 
-The council/standard protocols require specialists to output a line starting
-with an exact marker string. Rex, Ivy, and Silo all complied on the first
-try. Mara did not — twice, even after an explicit correction telling her the
-literal required format ("your NEXT message must begin with a line
-containing exactly these 9 characters..."). She consistently narrates her
-findings in prose and states her conclusion ("Proceeding to write the
-contract now" / "the contract is written to ...") instead.
+| # | Issue | Status |
+|---|---|---|
+| 1 | [Marker detection: three successive bugs](#1-marker-detection-three-successive-bugs-in-one-mechanism) | Fixed (in `SKILL.md`) |
+| 2 | [Some personas don't reliably emit the literal marker at all](#2-some-personas-dont-reliably-emit-the-literal-marker-at-all) | **Open** |
+| 3 | [`tmux capture-pane` sees only the visible screen, never real scrollback](#3-tmux-capture-pane-sees-only-the-visible-screen-never-real-scrollback) | Fixed (in `SKILL.md`) |
+| 4 | [Persona `tools:`/`model:` restrictions were prose-only, not enforced](#4-persona-tools-model-restrictions-were-prose-only-not-enforced) | Fixed (in `SKILL.md`) |
+| 5 | [Git ref collision: task branch vs. nested implementer branch](#5-git-ref-collision-task-branch-vs-nested-implementer-branch) | Fixed (in `SKILL.md`) |
+| 6 | [First-time-directory trust prompt silently eats a window's first message](#6-first-time-directory-trust-prompt-silently-eats-a-windows-first-message) | Fixed (in `SKILL.md`) |
+| 7 | [Batching two *different* windows' tmux commands in one shell call is unreliable](#7-batching-two-different-windows-tmux-commands-in-one-shell-call-is-unreliable) | Mitigated (operator discipline, not in `SKILL.md`) |
+| 8 | [Telling a colleague to "include X's section" doesn't work — windows share no memory](#8-telling-a-colleague-to-include-xs-section-doesnt-work--windows-share-no-memory) | Fixed (in `SKILL.md`) |
+| 9 | [An implementer crossing into the other side's owned file causes a real merge conflict](#9-an-implementer-crossing-into-the-other-sides-owned-file-causes-a-real-merge-conflict) | Fixed (in `SKILL.md` + both implementer personas) |
 
-Her actual output content was substantively fine — this is a formatting
-compliance issue, not a reasoning one. But it means naive marker-scraping on
-her window specifically is not reliable.
+---
 
-**Not yet fixed.** Options worth trying: (a) move the marker instruction
-into her own persona file (`agents/architect.md`) rather than only the
-task-suffix prompt, since it's possible instructions embedded earlier /
-more prominently in context are followed more reliably than ones appended
-at the end; (b) fall back to semantic detection (ask the `overseer` agent
-"has this window finished round 1?") specifically for her window instead of
-grepping; (c) accept it and have the orchestrator treat "no more tool calls
-+ a sentence that reads like a conclusion" as an implicit done-signal for
-her specifically.
+## 1. Marker detection: three successive bugs in one mechanism
 
-## 2. Git ref collision: `swarm/<slug>/backend` vs `swarm/<slug>`
+The whole polling loop rests on scraping `tmux capture-pane` output for
+literal marker strings (`POSITION:`, `QUESTION:`, `DONE:`). Getting this
+right took three iterations, each one exposing a real failure the previous
+"fix" didn't anticipate:
+
+**Bug 1a — anchored regex misses Claude Code's own turn glyph.** First
+attempt used `grep -q "^POSITION:"` (anchored to line start). Claude Code's
+TUI prefixes the first line of every assistant turn with its own `⏺ ` glyph,
+so even a fully-compliant message renders as `⏺ POSITION: ...` — an anchored
+regex never matches. Produced a false "nobody has posted yet" read for
+several minutes while three of four colleagues had already complied.
+
+**Bug 1b — dropping the anchor creates a false positive instead.** The
+obvious fix (match `POSITION:` anywhere, no anchor) traded the
+false-negative for a worse false-positive: the protocol prompt *itself*
+contains the literal string `POSITION:` (it has to, to tell the colleague
+what to output), sitting in that window's pane from the instant the prompt
+is pasted, before any real work happens. Confirmed live: a monitor reported
+both colleagues "posted" within seconds of sending the prompt — pure
+false positive, would have led straight into consolidating fake findings.
+
+**Bug 1c — glyph-anchoring (`grep -E "⏺.*POSITION:"`) works for opening
+markers, fails for closing ones.** `POSITION:` is always the first word of
+a turn, so requiring the glyph and marker on the same line works for it.
+`DONE:` is a *closing* marker at the end of a long, multi-paragraph report —
+by the time it's written, the glyph that opened the same turn is many lines
+above, and grep matches per line, so `glyph.*DONE:` on one line never
+matches. Confirmed live: Ivy had genuinely finished (visible `DONE:` at the
+end of her risk register) while this exact check reported "not yet" the
+whole time.
+
+**Actually fixed**: don't require the glyph and the marker on the same
+line. Find the line number of the *last* `⏺` in the capture, then search
+everything from that line to the end of the pane for the marker — no
+same-line requirement. A prompt that's merely been pasted (no response yet)
+has no `⏺` at all, so this still correctly reports "nothing yet" before any
+real turn starts. `SKILL.md`'s Step 4 documents this technique and the
+reasoning; use it for `POSITION:`/`QUESTION:`/`DONE:` everywhere, including
+Otto's own polling in Step 5.
+
+## 2. Some personas don't reliably emit the literal marker at all
+
+Separate from issue #1's detection logic: sometimes the model just doesn't
+say the marker, regardless of how it's detected. Confirmed on **two
+different personas across two separate runs** — this is not one
+persona's quirk:
+
+- Mara: three times in one run (twice even after an explicit correction
+  spelling out the exact required format), consistently narrating her
+  conclusion in prose instead ("Proceeding to write the contract now").
+- Deacon: once, after a long, clearly-finished implementation report ending
+  in ordinary prose rather than the marker.
+
+In every case the actual work was complete and substantively fine — this is
+a formatting-compliance gap, not a reasoning one. A short, explicit
+follow-up message ("your next message must start with exactly the text
+DONE:") reliably fixed it within one exchange every time it was tried, but
+that's a manual recovery step, not something the pipeline does on its own
+yet.
+
+**Not yet fixed.** Options worth trying, in rough order of effort: (a) have
+Otto (or the orchestrator) treat "no more tool calls + a concluding-sounding
+sentence" as an implicit done-signal for any window that's gone quiet,
+rather than waiting on the literal string forever; (b) send the automatic
+one-line correction ("your next message must start with exactly `DONE:`")
+the first time a window looks finished but hasn't emitted the marker, before
+escalating to a human-authored one; (c) move the marker instruction into
+the persona files themselves rather than only the task-suffix prompt, on
+the theory that instructions embedded earlier/more prominently might be
+followed more reliably — untested, no evidence yet either way.
+
+## 3. `tmux capture-pane` sees only the visible screen, never real scrollback
+
+The single biggest structural finding across both runs.
+`tmux list-panes -F "history_size=#{history_size} history_limit=#{history_limit}"`
+showed `history_size=0` with `history_limit=2000` on every window — despite
+a generous configured limit, tmux had recorded *zero* lines of actual
+scrollback. Root cause: Claude Code's TUI draws in the terminal's alternate
+screen buffer (the same mechanism `vim`/`htop`/`less` use), and tmux does
+not push alt-screen output into history — `capture-pane -S -N` for any N
+only ever returns whatever currently fits in the pane's visible rows (38 in
+a `170x38` pane, 24 in an `80x24` one). Anything that scrolled past that is
+**permanently gone**, not just hard to reach — no `-S` value recovers it.
+This is *why* issue #1's "search the whole tail" fix only works up to the
+pane's actual height: a long enough response (a risk-register table, a full
+implementation report) pushes its own opening lines out of any capturable
+window before you ever poll.
+
+**Fixed**: size windows generously *at creation time* — `-y 3000` in
+testing. Confirmed this must happen at creation: resizing a pane that
+already has content does not retroactively recover anything already lost,
+though it does stop future loss from that point on. `SKILL.md`'s window-
+start recipe now sets an explicit large size on every window. There is no
+way to get real scrollback back short of not using the alternate screen at
+all, which isn't something this skill controls.
+
+## 4. Persona `tools:`/`model:` restrictions were prose-only, not enforced
+
+Every read-only colleague/reviewer persona (Rex, Ivy, Silo, Victor, Nora,
+Cipher, Otto) declares a restricted `tools:` list in its frontmatter and a
+"Boundaries" section saying it never writes application code. In this
+skill's tmux execution model this was **never actually enforced** — each
+window is a plain `claude` process with every tool available by default;
+the frontmatter's `tools:` field only gets enforced by the harness when a
+persona runs through the proper Agent/Task subagent mechanism (as
+`build-feature`'s headless `Workflow` does), not when its prompt is just
+pasted into a freshly-launched CLI session. Nothing was technically
+stopping Rex from running `Write` if he'd decided to.
+
+Same bug class, worse consequence, for Cipher specifically:
+`security-reviewer.md`'s entire design rationale is running on a *different
+model* than whoever wrote the code, so it doesn't share their blind spots.
+Nothing in the original launch recipe passed that through — Cipher would
+have silently run on the session's default model like everyone else,
+defeating the reason this persona exists as a separate reviewer. Caught by
+auditing the mechanism, not by observing a live failure — the first run
+never reached the Review stage.
+
+**Fixed**: confirmed both are real, enforceable CLI flags. `claude --tools
+"Read,Grep,Glob"` genuinely restricts a session — asked to write a file,
+Claude reported `WRITE_BLOCKED` because "there is no Write, Edit, or Bash
+tool exposed to me here," not merely declining. `--model opus` genuinely
+switches the running model (CLI banner changes from "Sonnet 5" to "Opus
+5"). `SKILL.md`'s window-start recipe now passes each persona's frontmatter
+`tools:` value via `--tools`, and `model:` via `--model` whenever the
+frontmatter has that key at all (only Cipher's does, today). Caveat:
+`--tools` only restricts *built-in* tools — connected MCP/third-party tools
+remain reachable regardless. Not a practical issue for personas that never
+reference them, but worth knowing if a future persona's boundary needs to
+exclude a connected integration too.
+
+## 5. Git ref collision: task branch vs. nested implementer branch
 
 Original design named the task branch `swarm/<slug>` and implementer
 branches `swarm/<slug>/backend` / `swarm/<slug>/frontend`. Git refs are a
@@ -45,155 +170,60 @@ after the task branch already exists fails outright:
 fatal: cannot lock ref 'refs/heads/swarm/health-check/backend': 'refs/heads/swarm/health-check' exists; cannot create 'refs/heads/swarm/health-check/backend'
 ```
 
-**Fixed** in `SKILL.md` (branch prefix now `warden/` after the rename):
-implementer branches are `warden/<slug>-backend` / `warden/<slug>-frontend`
-(hyphen, sibling ref — not nested) with an explicit note in the skill
-explaining why, so it doesn't get "cleaned up" back to the more
-natural-looking nested form later.
+**Fixed**: implementer branches are `warden/<slug>-backend` /
+`warden/<slug>-frontend` (hyphen, sibling ref — not nested), with an
+explicit note in `SKILL.md` explaining why, so it doesn't get "cleaned up"
+back to the more natural-looking nested form later.
 
-## 3. A tmux window can silently never get `claude` started
+## 6. First-time-directory trust prompt silently eats a window's first message
 
-Spawned four windows via `tmux new-window` + `tmux send-keys ... "claude"
-Enter` + a fixed `sleep`, then pasted each window's prompt. One window's
-`claude` launch and/or the subsequent paste silently failed — no error
-surfaced at the time, the window just sat at an empty shell/welcome prompt
-indefinitely while the other three proceeded normally. Only caught by
-manually capturing every pane before trusting the batch had worked.
+Every worktree is a brand-new path Claude Code has never seen, so the very
+first `claude` launch in it blocks on a "Do you trust this folder?" screen
+before accepting any real input. A window whose first message is pasted
+while this screen is still up loses that message with no error — it just
+sits there indefinitely. Confirmed as the root cause of a real silent
+stall: four council windows shared one worktree (only the first needed the
+trust screen, apparently cleared harmlessly by chance), but two build-phase
+windows each got their own new worktree, and only one of the two happened
+to clear the prompt in time.
 
-**Root cause confirmed** (found while validating the mechanism a second
-time): every worktree is a brand-new directory Claude Code has never seen,
-so the very first `claude` launch in it blocks on a "Do you trust this
-folder?" prompt before accepting any real input. The four council windows
-all shared one worktree (the integration worktree), so only the first of
-them actually hit this screen — apparently absorbed harmlessly by the
-existing `sleep` + first send. The two build-phase windows each got their
-**own new** worktree (backend, frontend) — one window's timing happened to
-clear the trust prompt, the other's paste landed while the prompt was still
-up and was lost. Trust appears to be cached per-directory, not per-process.
-
-**Fixed**: `SKILL.md`'s window-start recipe now polls the pane for the trust
+**Fixed**: `SKILL.md`'s window-start recipe polls the pane for the trust
 prompt and sends `Enter` to accept it (harmless no-op if the prompt never
 appeared) before proceeding, instead of trusting a fixed `sleep`. Also
-switched the actual prompt delivery from `send-keys` with the text inlined
-as a shell argument to `load-buffer`/`paste-buffer`, and added a second
-defensive `Enter` after paste — observed empirically that a lone `Enter`
-right after a paste sometimes doesn't register (swallowed by a UI
-transition still settling), and a redundant second one is harmless.
+switched prompt delivery from `send-keys` with the text inlined as a shell
+argument to `load-buffer`/`paste-buffer` (more robust for long multi-
+paragraph content), and added a defensive second `Enter` after paste — a
+lone `Enter` right after a paste sometimes doesn't register.
 
-## 5. Persona tool restrictions were prose-only, not enforced
+## 7. Batching two *different* windows' tmux commands in one shell call is unreliable
 
-Every read-only colleague/reviewer persona (Rex, Ivy, Silo, Victor, Nora,
-Cipher, Otto) declares a restricted `tools:` list in its frontmatter and a
-"Boundaries" section saying it never writes application code. In this
-skill's tmux execution model this was **never actually enforced** — each window is
-a plain `claude` process with every tool available by default; the
-frontmatter's `tools:` field only gets enforced by the harness when a
-persona runs through the proper Agent/Task subagent mechanism (as
-`build-feature`'s headless `Workflow` does), not when its prompt is just
-pasted into a freshly-launched CLI session. Nothing was technically stopping
-Rex from running `Write` if he'd decided to, despite his own instructions
-saying he can't.
+Observed repeatedly (4+ times across both runs): when a single shell call
+issues `tmux send-keys`/`load-buffer`/`paste-buffer`/`resize-window`
+targeting **two different windows** back to back, the second target
+intermittently fails silently or with a garbled error like `can't find
+pane: build-echo-endpointen` (a mangled concatenation of the correct target
+and a fragment of the *next* window's name) — even though the window
+genuinely exists and the identical command succeeds when reissued as its
+own isolated call immediately after. The first target in a batch
+consistently succeeds; later targets in the same call are what's at risk.
 
-**Fixed**: confirmed `claude --tools "Read,Grep,Glob"` (a real CLI flag,
-`claude --help`) genuinely restricts the session — asked to write a file,
-Claude reported `WRITE_BLOCKED` because "there is no Write, Edit, or Bash
-tool exposed to me here," not merely declining. `SKILL.md`'s window-start
-recipe now passes each persona's frontmatter `tools:` value straight through
-via `--tools` when launching that window, so the boundary is real. Caveat
-confirmed at the same time: `--tools` only restricts *built-in* tools —
-any connected MCP/third-party tools remain reachable regardless. Not a
-practical issue for personas that never reference them, but worth knowing
-if a future persona's boundary needs to exclude a connected integration too.
+**Refinement**: multiple commands targeting the *same* window in one call
+are fine (e.g. `resize-window` immediately followed by `send-keys` to the
+same window, in the same call, worked without issue). The risk is
+specifically switching targets mid-call, not batching commands generally.
 
-## 6. Cipher's `model: opus` was equally prose-only
-
-Same bug class as #5, worse consequence: `security-reviewer.md`'s whole
-design rationale is running on a *different model* than whoever wrote the
-code, specifically so it doesn't share their blind spots. Nothing in the
-original launch recipe passed that through — a live `claude` process just
-uses the session's default model unless told otherwise, so Cipher would
-have silently run on the same model as Deacon/Wren/everyone else, defeating
-the entire reason this persona is a separate reviewer.
-
-**Fixed**: confirmed `--model opus` genuinely switches the running model
-(CLI banner changes from "Sonnet 5" to "Opus 5"). `SKILL.md`'s window-start
-recipe now reads `model:` from frontmatter whenever present (today, only
-Cipher's has one) and passes it through. Never actually triggered in the
-first dry run — that run never reached the Review stage — so this was
-caught by auditing the mechanism, not by observing it fail live. Worth
-remembering: things that were never exercised in a run aren't validated by
-that run, however successful it looked.
-
-## 4. Anchored marker-detection regex misses Claude Code's own turn glyph
-
-First polling script used `grep -q "^POSITION:"` (anchored to line start).
-Claude Code's TUI prefixes the first line of every assistant turn with its
-own `⏺ ` glyph in the rendered pane text, so even a fully-compliant
-specialist's message (literally starting with `POSITION:`) renders as
-`⏺ POSITION: ...` in `tmux capture-pane` output — which an anchored regex
-never matches. This produced a false "nobody has posted yet" read for
-several minutes while three of the four colleagues had, in fact, already
-complied correctly.
-
-**First fix, incomplete**: drop the `^` anchor; match `POSITION:`/
-`QUESTION:`/`DONE:` anywhere in the captured tail rather than requiring it
-to be the first character of a line. This traded the false-negative for a
-false-positive, and the trade landed badly: the council protocol prompt
-itself *contains the literal marker string* ("output a line starting
-exactly with 'POSITION:'...") — every window's pane has that text sitting
-in its own scrollback from the moment the prompt is sent, before either
-colleague has done anything. A plain unanchored grep matches that instantly.
-Confirmed live on a second real run: a monitor reported both colleagues
-"posted" within seconds of sending the prompt, before either had actually
-investigated anything — pure false positive, would have led straight into
-consolidating and asking the human questions from a prompt template, not
-from real findings.
-
-**Actually fixed, then found still-incomplete on the very next run**: anchor
-on Claude Code's own `⏺ ` turn-start glyph — `grep -E "⏺.*POSITION:"`. Works
-for a marker that's the first thing said in a turn (`POSITION:` always is).
-Fails for `DONE:`, which is a *closing* marker at the end of a long,
-multi-paragraph report — by the time the model writes `DONE:`, the glyph
-that opened that same turn is many lines earlier, and grep matches per line,
-so `glyph.*DONE:` never matches within one line. Confirmed live: Ivy had
-genuinely finished (visible `DONE:` at the end of her risk register) while
-this exact check reported "not yet" the whole time.
-
-**Properly fixed**: don't require the glyph and the marker on the same
-line — find the *last* `⏺` line in the capture, then search everything
-from that line to the end of the pane for the marker, not just that one
-line. A prompt that's merely been pasted in (not yet responded to) has no
-glyph at all, so this still correctly reports "nothing yet" before any real
-turn starts; once a turn has started, the marker is found regardless of how
-many lines separate it from the glyph that opened the turn.
-
-## 7. `tmux capture-pane -S` cannot see anything that has scrolled past — Claude Code's TUI keeps zero real scrollback
-
-The single biggest structural finding of the second validation run.
-`tmux list-panes -F "history_size=#{history_size} history_limit=#{history_limit}"`
-showed `history_size=0` with `history_limit=2000` on every council window —
-despite a generous configured limit, tmux had recorded *zero* lines of
-actual scrollback. Root cause: Claude Code's TUI draws in the terminal's
-alternate screen buffer (the same mechanism `vim`/`htop`/`less` use), and
-tmux does not push alt-screen output into history — `capture-pane -S -N`
-for any N only ever returns whatever currently fits in the pane's visible
-rows (38 in a `170x38` pane, 24 in an `80x24` one). Anything that scrolled
-past that is **permanently gone**, not just hard to reach — no `-S` value
-recovers it. This is why issue #4's "search the whole tail" fixes only work
-up to the pane's actual height; a long enough response (Ivy's risk-register
-table alone was longer than 38 rows) pushes its own opening lines out of
-any capturable window before you ever poll.
-
-**Mitigation, not a full fix**: size windows generously *at creation time*
-(`tmux new-window`/`new-session` accepts `-x`/`-y`; used `-y 3000` in
-testing) so a normal response is unlikely to ever fill the visible area.
-Confirmed this must happen at creation — resizing a pane that already has
-content does not retroactively recover anything already lost, though it
-does stop future loss from that point on. `SKILL.md`'s window-start recipe
-should set an explicit large `-y` on every `new-window`/`new-session` call;
-not yet propagated there as of this writing. There is no way to get real
-scrollback back short of not using the alternate screen at all, which isn't
-something this skill controls (that's Claude Code's own TUI).
+**Not root-caused** — plausibly a race between tmux's own command queue and
+however the calling harness pipes multiple shell commands through one
+invocation, but not confirmed. **Mitigation that has worked every time**:
+one *target* per shell call — never address two different windows/sessions
+in the same call — and verify with `capture-pane` before moving to the
+next. Slower, but hasn't failed once across many isolated calls. This is
+also almost certainly a contributing cause (alongside issue #6's trust
+prompt) to the very first run's silently-stalled window: both explain "one
+window randomly didn't get its message," and they can compound, so a fix to
+one doesn't mean the other isn't also in play. Not yet enforced anywhere in
+`SKILL.md` beyond this note — worth calling out explicitly in the
+window-start recipe.
 
 ## 8. Telling a colleague to "include X's section" doesn't work — windows share no memory
 
@@ -201,41 +231,47 @@ Told Mara to "finalize CONTRACT.md, folding in Ivy's section" without
 actually pasting Ivy's finished text into Mara's window. Mara correctly
 refused to fabricate it — she left an explicit placeholder noting the
 section "was not actually delivered into my context in this thread" rather
-than inventing content or silently dropping the instruction. Good discipline
-on her part; a real gap in the orchestration logic on the human/orchestrator
-side: each tmux window is a fully isolated `claude` process with zero shared
-context — an instruction that references another window's output by name is
-meaningless unless that output is actually delivered into the target
-window's own conversation.
+than inventing content or silently dropping the instruction. Good
+discipline on her part; a real gap on the orchestrator's side: each tmux
+window is a fully isolated `claude` process with zero shared context — an
+instruction that references another window's output by name is meaningless
+unless that output is actually delivered into the target window's own
+conversation.
 
-**Fixed procedurally, not yet worded into `SKILL.md`**: the orchestrator
-must paste each colleague's actual finished section text into Mara's window
-before or alongside asking her to finalize — never just reference it by
-name and assume she has it. Worth adding to Step 4's consolidation
-instructions explicitly, since it's an easy mistake to repeat (it read as
-obviously correct to write "folding in Ivy's section" without noticing nothing
-had actually carried her text across).
+**Fixed**: `SKILL.md` Step 4 now says explicitly — once a colleague sends
+its finished section via `DONE:`, copy that colleague's actual section text
+into a message and paste it into Mara's window *before or alongside* asking
+her to finalize. Her `DONE:` only counts once `CONTRACT.md` is real and
+complete, not a placeholder.
 
-## 9. Batching multiple windows' tmux commands in one shell call is unreliable
+## 9. An implementer crossing into the other side's owned file causes a real merge conflict
 
-Observed repeatedly (at least 3 times across both validation runs): when a
-single Bash call issues `tmux send-keys`/`load-buffer`/`paste-buffer`
-targeting two *different* windows back to back, the second target
-intermittently fails silently or with a garbled error like
-`can't find pane: build-echo-endpointen` (a mangled concatenation of the
-correct target and a fragment of the next window's name) — even though the
-window genuinely exists and the exact same command succeeds when reissued
-as its own isolated call immediately after. The first target in the batch
-consistently succeeds; it's specifically later targets in the same call
-that are at risk.
+Deacon (backend) independently duplicated Wren's (frontend) in-progress
+echo-form work in `public/index.html` — despite his own persona's
+"Boundaries" section already saying "never touch frontend files." He
+appears to have read the "when the contract is incomplete, make the
+smallest reasonable choice" escape hatch as license to cross into someone
+else's file, not just to fill gaps in his own. Since both implementers work
+in physically separate worktrees, this didn't collide *during* the work —
+it surfaced as a real `git merge` conflict once both branches were merged
+into the integration branch, after both had already committed.
 
-**Not root-caused** — plausibly a race between tmux's own command queue and
-however the calling harness pipes multiple shell commands through in one
-invocation, but not confirmed. **Practical mitigation that has worked every
-time**: never batch two different windows' `tmux` interactions in one Bash
-call. One window per call, verify with a `capture-pane` before moving to the
-next. Slower, but has not failed once across many isolated calls. This is
-also almost certainly a contributing cause (alongside issue #3's trust
-prompt) to the very first dry run's silently-stalled window — both explain
-"one window randomly didn't get its message," so don't assume a fix to one
-means the other can't also be in play.
+**Fixed, two layers**:
+1. **Prevention**: `backend-implementer.md` and `frontend-implementer.md`'s
+   "when the contract is incomplete" sections now explicitly say the escape
+   hatch never extends to another owner's file — flag the cross-boundary
+   need in the report and stop, don't implement it yourself, even for a
+   one-line change.
+2. **Recovery, if prevention still fails**: `SKILL.md`'s Merge sub-step no
+   longer defaults to "always stop and ask the human." The orchestrator has
+   read the full contract and knows the Module Boundaries' ownership
+   assignment — resolve the conflict against that (take the in-scope side's
+   version, discard the out-of-scope duplicate, say so plainly in the
+   eventual report) and only escalate to the actual human when the contract
+   itself doesn't make ownership clear enough to decide with confidence.
+
+Applied live to resolve the actual conflict this was found on: contract
+assigned `public/index.html` to Wren, so her version was kept, Deacon's
+duplicate discarded, decision recorded in the merge commit message. Full
+integration smoke test afterward confirmed the merged result was correct
+end to end.
