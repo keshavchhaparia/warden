@@ -86,11 +86,22 @@ Two real end-to-end runs against a throwaway scratch app, not simulated:
    worktree's copy of the other's file changed, both branches existed
    independently on the shared repo throughout.
 
-Not yet validated as of the rename: the Test/Review stage (Quinn/Victor/
-Nora/Cipher) in a real run — the first full run never reached it before the
-project was renamed from `warroom`/`swarm`. Cipher's `--model opus` fix is
-confirmed to work in isolation (CLI banner test) but not yet inside an
-actual run of this skill.
+3. **Full pipeline through Review, a second task, three concurrent tasks**:
+   a second contract (`POST /echo` + a form) taken all the way through
+   council → merge (including a real conflict, resolved against the
+   contract per issue #9) → Quinn's tests (25/25) → Victor/Nora/Cipher in
+   parallel. Cipher's `--model opus` fix confirmed working *inside a real
+   run*, not just isolated (`Opus 5` in the banner) — and it earned its
+   keep: **Cipher found a real major-severity bug** (413/415 responses
+   falling through Express's default handler, leaking a full stack trace
+   and absolute filesystem paths, unauthenticated) that the other six
+   agents — including both quality reviewers, whose own passing tests only
+   asserted status codes — all missed. That's the entire design rationale
+   for a different-model reviewer, actually paying off, not just a
+   plausible-sounding idea. A third, fully independent task (`GET /ping`)
+   ran genuinely concurrently with the above the whole time, on the same
+   repo, with no interference — the dashboard also gained a `{tasks:[...]}`
+   mode so one URL shows every active task on this board, not one per task.
 
 ## Status-page delivery model
 
