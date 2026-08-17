@@ -452,6 +452,16 @@ before Test:
    against the merged result (not each side in isolation) is deliberate — an
    integration bug at the seam only shows up once both sides are actually
    together.
+5. **Test-case follow-up, only if a reviewer flagged one.** Victor/Nora have
+   no `Write`/`Edit` — they never author tests themselves, that stays
+   Quinn's job, kept separate so a reviewer isn't grading its own homework.
+   But their manual probing during Review often finds a real scenario worth
+   *permanent* regression coverage that the written suite doesn't have
+   (their "Recommended test cases" section names these explicitly). If
+   either reviewer listed any, send Quinn's window (if it's gone, start a
+   fresh one in the integration worktree) exactly those scenarios and ask
+   her to add and run them — a short, scoped follow-up, not a second full
+   Test stage. Skip this sub-step entirely if nothing was flagged.
 
 Silo does not get a window here — his responsibility ended when his section
 landed in the contract.
