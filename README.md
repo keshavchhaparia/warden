@@ -4,18 +4,35 @@
 
 A design-council + build-team subagent pipeline for Claude Code, plus the
 zero-dependency CLI that renders its live status dashboard. The Warden is
-the single point of contact — you never talk to the council or the build
-team directly. Internally: **Mara** (architect) chairs a council with
-**Rex** (scaling), **Ivy** (adversarial/blast-radius), and **Silo**
-(deployment), who investigate independently, get their open questions
-consolidated by the Warden and put to you in a real multi-round
-back-and-forth, and only then hand a written contract to a build team
-(**Deacon**/**Wren**/**Quinn**/**Victor**/**Nora**/**Cipher**) that
-implements it — each concurrent writer isolated in its own git worktree,
-merged into one final branch at the end. Every stage runs as real `claude`
-CLI processes in tmux, one per window, so you can attach and watch any of
-them directly if you want to, even though the Warden is who actually
-reports back.
+the single point of contact — always exactly one, for the whole session,
+no matter how many tasks are running. Everyone else is a role, not a fixed
+individual: **Mara** (architect), **Rex** (scaling), **Ivy** (adversarial/
+blast-radius), **Silo** (deployment), **Deacon**/**Wren** (implementers),
+**Quinn** (tests), **Victor**/**Nora**/**Cipher** (quality/security review),
+**Quill** (final report) can all be instantiated as many times as there are
+active tasks — Task A's Mara and Task B's Mara are fully separate processes
+with no shared memory, same isolation that already exists between Deacon
+and Wren within one task.
+
+**The Warden never runs a task's specialists directly — it delegates the
+whole thing to a Deputy.** One Deputy per active task: a fully autonomous
+sub-orchestrator that runs that task's council through Quill's final
+report entirely on its own, in its own tmux session, surfacing upward only
+via two markers — `QUESTION-FOR-WARDEN:` (a real human decision) and
+`TASK-DONE:` (finished). This is what keeps the Warden's own context
+proportional to the *number* of tasks running, not the volume of specialist
+chatter inside any one of them — the thing that actually lets it run
+several tasks at once without losing the thread on any of them.
+
+```
+                         YOU
+                          |
+                       WARDEN  ← always exactly one
+              ┌───────────┼───────────┐
+          Deputy A     Deputy B     Deputy C   ← one per active task
+              |            |            |
+        (that task's own full roster, fully isolated)
+```
 
 **Visibility is unconditional, not something you have to ask for.** The
 Warden publishes the dashboard before the very first window of a task even
@@ -33,11 +50,13 @@ of letting it drift into an inline improvisation every time the skill runs.
 - **`SKILL.md`** — the canonical skill definition. `~/.claude/skills/warden/SKILL.md`
   is a symlink to this file — edit it here, not there.
 - **`agents/`** — the full roster of persona subagent definitions this skill
-  uses (council: architect, scaling-architect, adversarial-architect,
-  deployment-architect; build team: backend-implementer, frontend-implementer,
-  test-writer, backend-quality, frontend-quality, security-reviewer;
-  orchestration: overseer). `~/.claude/agents/<name>.md` is a symlink to each
-  file here for the ones this repo owns.
+  uses: **deputy** (runs one entire task autonomously, spawned by the
+  Warden); council (architect, scaling-architect, adversarial-architect,
+  deployment-architect); build team (backend-implementer,
+  frontend-implementer, test-writer, backend-quality, frontend-quality,
+  security-reviewer); **scribe** (Quill, the final-report specialist);
+  orchestration (overseer). `~/.claude/agents/<name>.md` is a symlink to
+  each file here for the ones this repo owns.
 - **`bin/warden-dashboard.js`** — zero-dependency CLI:
   `warden-dashboard <status.json> <out.html>` renders the live status
   dashboard the skill publishes via Claude's `Artifact` tool on every poll
