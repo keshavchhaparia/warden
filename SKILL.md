@@ -159,19 +159,29 @@ owns (integration worktree for all of stage 1 plus Quinn/Victor/Nora/Cipher
 in stage 2; the dedicated backend/frontend worktree for Deacon/Wren
 respectively).
 
-**Enforce the persona's tool restriction for real, not just in prose.** Read
-`<agent-file>`'s frontmatter `tools:` line and pass it verbatim via
-`--tools`. A read-only colleague (Rex/Ivy/Silo/Victor/Nora/Cipher/Otto) with
-no `Write`/`Edit`/`Bash` in that list must actually be launched without
-them — a live `claude` process started with plain `claude` (no flags) has
-every tool available regardless of what its persona's "Boundaries" section
-says, so the frontmatter line is decorative unless you pass it through here.
-Confirmed live: `claude --tools "Read,Grep,Glob"` genuinely cannot write a
-file — Claude reports it has no tool capable of it, not just declines to.
+**Enforce the persona's tool restriction and model for real, not just in
+prose.** Read `<agent-file>`'s frontmatter and pass both through as CLI
+flags — neither is enforced by default:
+
+- `tools:` → `--tools "<verbatim value>"`. A read-only colleague (Rex/Ivy/
+  Silo/Victor/Nora/Cipher/Otto) with no `Write`/`Edit`/`Bash` in that list
+  must actually be launched without them — a live `claude` process started
+  with plain `claude` (no flags) has every tool available regardless of
+  what its persona's "Boundaries" section says. Confirmed live: `claude
+  --tools "Read,Grep,Glob"` genuinely cannot write a file — Claude reports
+  it has no tool capable of it, not just declines to.
+- `model:` → `--model <verbatim value>`, **whenever the frontmatter has this
+  key at all** (only `security-reviewer.md`/Cipher does, today). Without
+  it, Cipher runs on this session's default model like everyone else,
+  which silently defeats the entire point of a security pass deliberately
+  on a different model — confirmed live: the CLI banner genuinely shows
+  "Opus 5" with `--model opus` passed vs. the session default otherwise.
+  This is not optional for Cipher's window; treat a missing `--model` there
+  as a bug in the launch, not a detail.
 
 ```bash
 tmux new-window -t <session> -n <name> -c <workdir>
-tmux send-keys -t <session>:<name> 'claude --tools "<verbatim tools: value from agent-file frontmatter>"' Enter
+tmux send-keys -t <session>:<name> 'claude --tools "<verbatim tools: value from agent-file frontmatter>"<append --model <verbatim model: value> only if the frontmatter has one>' Enter
 ```
 
 (For the very first window of a session, use `tmux new-session -d -s

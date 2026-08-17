@@ -99,6 +99,25 @@ any connected MCP/third-party tools remain reachable regardless. Not a
 practical issue for personas that never reference them, but worth knowing
 if a future persona's boundary needs to exclude a connected integration too.
 
+## 6. Cipher's `model: opus` was equally prose-only
+
+Same bug class as #5, worse consequence: `security-reviewer.md`'s whole
+design rationale is running on a *different model* than whoever wrote the
+code, specifically so it doesn't share their blind spots. Nothing in the
+original launch recipe passed that through — a live `claude` process just
+uses the session's default model unless told otherwise, so Cipher would
+have silently run on the same model as Deacon/Wren/everyone else, defeating
+the entire reason this persona is a separate reviewer.
+
+**Fixed**: confirmed `--model opus` genuinely switches the running model
+(CLI banner changes from "Sonnet 5" to "Opus 5"). `SKILL.md`'s window-start
+recipe now reads `model:` from frontmatter whenever present (today, only
+Cipher's has one) and passes it through. Never actually triggered in the
+first dry run — that run never reached the Review stage — so this was
+caught by auditing the mechanism, not by observing it fail live. Worth
+remembering: things that were never exercised in a run aren't validated by
+that run, however successful it looked.
+
 ## 4. Anchored marker-detection regex misses Claude Code's own turn glyph
 
 First polling script used `grep -q "^POSITION:"` (anchored to line start).
