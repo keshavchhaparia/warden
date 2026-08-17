@@ -22,6 +22,7 @@ const IDENTITY = {
   victor: { label: 'Victor', role: 'Backend quality',                hex: '#D64545' },
   nora:   { label: 'Nora',   role: 'Frontend quality',               hex: '#D97A26' },
   cipher: { label: 'Cipher', role: 'Security (independent model)',   hex: '#5A5F6E' },
+  quill:  { label: 'Quill',  role: 'Final report',                   hex: '#4B3F72' },
 };
 
 const STATUS_LABEL = {
