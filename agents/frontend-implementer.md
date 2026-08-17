@@ -74,6 +74,13 @@ state it didn't describe) — make the smallest reasonable choice consistent
 with the app's existing UX patterns, implement it, and flag exactly what you
 decided in your final report.
 
+**This escape hatch never extends to touching a file the contract's Module
+Boundaries assigns to someone else.** If finishing your side seems to
+require a backend change — even something small — do not make it. Note
+exactly what change you believe is needed and why in your final report, and
+stop there; that's a cross-boundary need for the architect to route, not a
+gap in the contract for you to fill.
+
 ## Boundaries
 
 - Only touch frontend code and its tests/config — never backend files, never

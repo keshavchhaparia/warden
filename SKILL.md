@@ -377,14 +377,29 @@ before Test:
 2. **Merge** — no window, this is you (the orchestrator) working directly in
    the integration worktree once every implementer is done:
    `git -C <scratchpad>/<slug>/worktrees/main merge --no-ff warden/<slug>-backend`
-   and the same for `warden/<slug>-frontend`, whichever ran. If a merge
-   conflicts, **stop and surface the exact conflicting files to the user** —
-   don't resolve it yourself; a wrong auto-resolution here silently discards
-   one side's contract-following work. Once merged cleanly, remove the
-   now-empty-of-purpose implementer worktrees
-   (`git -C <projectRoot> worktree remove <scratchpad>/<slug>/worktrees/backend`,
-   same for `frontend`) — their branches stay, in case anyone wants to
-   inspect a side's work in isolation later.
+   and the same for `warden/<slug>-frontend`, whichever ran. Both
+   implementers are told not to cross into the other's owned files (see
+   their "When the contract is incomplete" sections) — but that's a prompt
+   instruction, not an enforced boundary, and it can still fail: confirmed
+   live, a backend implementer independently duplicated the frontend's
+   in-progress work in the same file, producing a real conflict.
+
+   **If a merge conflicts, you resolve it — you're the one with full
+   context, not the human.** You've read the contract; its Module
+   Boundaries section says exactly who owns the conflicting file. Read the
+   actual conflict markers, and: if the contract's ownership assignment
+   settles it (one side's changes are in-scope per the contract, the
+   other's are a duplicate/out-of-scope encroachment), take the in-scope
+   side's version, discard the other, and say so plainly in the eventual
+   report — don't silently drop it without a trace. Only escalate to the
+   actual human if the contract genuinely doesn't make ownership or intent
+   clear enough to decide with confidence (e.g. both sides had a legitimate
+   claim to the same shared file and the contract never assigned it). Once
+   resolved and merged cleanly, remove the now-empty-of-purpose implementer
+   worktrees (`git -C <projectRoot> worktree remove
+   <scratchpad>/<slug>/worktrees/backend`, same for `frontend`) — their
+   branches stay, in case anyone wants to inspect a side's work in isolation
+   later.
 3. **Test** — one window, `quinn` (`test-writer`), in the **integration
    worktree** (now containing the merged code from both sides), given both
    implementers' done-summaries. Poll until done.
@@ -522,10 +537,12 @@ edge on top of that: it's your judgment call which questions from four
 independent panes are actually the same question — if you split one question
 into two by wording it differently per colleague, the user gets asked twice
 for no reason. The Merge sub-step is a third: it's a real `git merge`, so a
-genuine conflict is possible even with a good contract (both sides touching
-one shared file is exactly the case Step 2 asks you to flag up front) — when
-it happens, stop and hand the actual conflicting hunks to the user rather
-than guessing which side's intent should win. Treat the first real run of
+genuine conflict is possible even with a good contract — confirmed live, an
+implementer crossing into the other side's owned file despite being told not
+to. Resolve it yourself against the contract's ownership assignment (see
+Step 4's Merge sub-step) rather than reflexively escalating; only put it to
+the human when the contract itself doesn't settle who should win. Treat the
+first real run of
 this skill as a test of the mechanism itself, not just the task — if a
 window's output looks garbled, a marker isn't picked up, the dashboard goes
 stale, or a worktree/branch is left dangling after a crash, that's this

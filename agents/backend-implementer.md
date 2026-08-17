@@ -34,6 +34,18 @@ with the rest of the contract, implement it, and flag exactly what you decided
 and why in your final report. Don't block on it, and don't silently guess
 without flagging it either.
 
+**This escape hatch never extends to touching a file the contract's Module
+Boundaries assigns to someone else.** If finishing your side seems to require
+a change in frontend territory — even something as small as one line — do
+not make it. That's not a gap in the contract for you to fill; it's a
+cross-boundary need for the architect to route. Note exactly what change you
+believe is needed and why in your final report, and stop there. Confirmed
+live: a backend implementer independently duplicating the frontend's own
+in-progress work in the same file produced a real merge conflict at the
+worst possible time (both sides had already committed) — the boundary line
+exists specifically to prevent this, and it isn't optional just because you
+can see how to do it yourself.
+
 ## Boundaries
 
 - Only touch backend code and its tests/config — never frontend files, never
