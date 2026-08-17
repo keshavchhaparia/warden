@@ -55,6 +55,29 @@ Keeping it as a local repo (not published) until the mechanism itself has
 had more real runs is deliberate, not an oversight — see `ISSUES.md` for how
 rough the first run actually was.
 
+## Validated so far
+
+Two real end-to-end runs against a throwaway scratch app, not simulated:
+
+1. **Full pipeline once**: 4-person council (all real questions, real
+   multi-round back-and-forth with the human) → written contract → two
+   implementers in separate worktrees → clean `git merge --no-ff` of both →
+   real smoke test against the merged code. Found and fixed the 6 issues in
+   `ISSUES.md` along the way.
+2. **Two independent tasks, genuinely concurrent, same repo**: two separate
+   branches/worktrees created back-to-back with zero collision, two `claude`
+   processes launched and doing real work (reading, editing, testing,
+   committing) at the same wall-clock time in two different tmux sessions,
+   each with its declared `--tools` restriction actually in effect. Verified
+   after: each worktree's final diff touched only its own file, neither
+   worktree's copy of the other's file changed, both branches existed
+   independently on the shared repo throughout.
+
+Not yet validated: the Test/Review stage (Quinn/Victor/Nora/Cipher) in a
+real run — the first full run never reached it before the pipeline's design
+was revisited. Cipher's `--model opus` fix in particular is confirmed to
+work in isolation (CLI banner test) but not yet inside an actual swarm run.
+
 ## Status-page delivery model
 
 The dashboard is a **snapshot, re-published on every poll tick**, not a
