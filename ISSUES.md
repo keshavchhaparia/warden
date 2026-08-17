@@ -215,3 +215,27 @@ name and assume she has it. Worth adding to Step 4's consolidation
 instructions explicitly, since it's an easy mistake to repeat (it read as
 obviously correct to write "folding in Ivy's section" without noticing nothing
 had actually carried her text across).
+
+## 9. Batching multiple windows' tmux commands in one shell call is unreliable
+
+Observed repeatedly (at least 3 times across both validation runs): when a
+single Bash call issues `tmux send-keys`/`load-buffer`/`paste-buffer`
+targeting two *different* windows back to back, the second target
+intermittently fails silently or with a garbled error like
+`can't find pane: build-echo-endpointen` (a mangled concatenation of the
+correct target and a fragment of the next window's name) — even though the
+window genuinely exists and the exact same command succeeds when reissued
+as its own isolated call immediately after. The first target in the batch
+consistently succeeds; it's specifically later targets in the same call
+that are at risk.
+
+**Not root-caused** — plausibly a race between tmux's own command queue and
+however the calling harness pipes multiple shell commands through in one
+invocation, but not confirmed. **Practical mitigation that has worked every
+time**: never batch two different windows' `tmux` interactions in one Bash
+call. One window per call, verify with a `capture-pane` before moving to the
+next. Slower, but has not failed once across many isolated calls. This is
+also almost certainly a contributing cause (alongside issue #3's trust
+prompt) to the very first dry run's silently-stalled window — both explain
+"one window randomly didn't get its message," so don't assume a fix to one
+means the other can't also be in play.
