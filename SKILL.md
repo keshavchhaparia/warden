@@ -546,25 +546,31 @@ sessions are actually torn down (Step 6) — not merely because it reached
 `done`, since the user may still want to see the finished state on the
 board.
 
-## Step 6 — Report back, sync docs, offer next steps
+## Step 6 — Quill writes the record, sync docs, offer next steps
 
 Once stage 2 is done, everything for this task lives on **one branch**:
 `warden/<slug>`, in the integration worktree, with the contract, both sides'
 merged code, tests, and nothing else pending. State that plainly and early —
 "one final branch: `warden/<slug>`" — before the rest of the report.
 
-Then consolidate the same way `build-feature` does — create
-`<projectRoot>/build-evidence/<slug>/` (in `<projectRoot>` itself, not the
-worktree, since it's a report artifact, not code — copy it in from the
-integration worktree after generating it there, or generate it directly in
-`<projectRoot>` and reference the branch by name), copy the contract in (all
-four sections — Mara's plus Rex's/Ivy's/Silo's, whichever ran), write
-`REPORT.md` (council decision summary and open questions carried into the
-contract, what was implemented per side, test results, quality findings by
-severity with Cipher's security findings in their own labeled subsection, and
-the final dashboard URL), and fill the project's real PR template (or
-`~/.claude/skills/e2e-verify/PR_TEMPLATE.md` as fallback) into
-`PR_DESCRIPTION.md` — faithfully, only from what this run actually produced.
+**Writing `REPORT.md`/`PR_DESCRIPTION.md` is Quill's job, not yours to do
+directly.** You have the full run in your own context, which makes it
+tempting to just write the report yourself — don't. Quill's whole value is
+independently re-verifying (rerunning the test suite, reading the actual
+git history, cross-checking claims) rather than transcribing what you
+already believe happened; skipping straight to writing it yourself throws
+that check away. Start one more window, `quill` (`scribe`), in the
+integration worktree, same launch recipe as everyone else (`--tools` from
+his frontmatter). Give him: the contract path, the task description, and
+`<projectRoot>/build-evidence/<slug>/` as the exact output directory
+(create it under `<projectRoot>` itself, not the worktree — it's a report
+artifact, not code) plus the PR template path (the project's real one, or
+`~/.claude/skills/e2e-verify/PR_TEMPLATE.md` as fallback). Standard
+protocol; poll for his `DONE:` like any other window. He copies the
+contract in himself as part of his process — don't pre-copy it for him.
+
+Once Quill is done, read `REPORT.md` yourself before relaying it — you're
+still the one talking to the human, not him.
 
 Then:
 
