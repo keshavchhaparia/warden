@@ -2,9 +2,9 @@
 // Zero-dependency CLI: render a status.json into a dashboard.html.
 //
 // Usage:
-//   warroom-dashboard <status.json> <out.html>
+//   warden-dashboard <status.json> <out.html>
 //
-// The swarm skill runs this on every poll tick after writing the latest
+// The warden skill runs this on every poll tick after writing the latest
 // status.json, then publishes the resulting HTML via the Artifact tool.
 // Rendering is owned here (src/render.js), not improvised inline by the
 // agent running the skill, so the dashboard's look is consistent across
@@ -18,7 +18,7 @@ const { renderDashboard } = require('../src/render');
 function main(argv) {
   const [statusPath, outPath] = argv;
   if (!statusPath || !outPath) {
-    process.stderr.write('usage: warroom-dashboard <status.json> <out.html>\n');
+    process.stderr.write('usage: warden-dashboard <status.json> <out.html>\n');
     process.exit(2);
   }
   const resolvedStatus = path.resolve(statusPath);

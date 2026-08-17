@@ -90,7 +90,7 @@ function renderDashboard(status) {
     </section>`;
   }
 
-  return `<title>War Room — ${esc(slug)}</title>
+  return `<title>Warden — ${esc(slug)}</title>
 <style>
   :root {
     --bg: #F6F7F9; --surface: #FFFFFF; --border: #E2E5EA;

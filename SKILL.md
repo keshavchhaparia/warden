@@ -1,9 +1,21 @@
 ---
-name: swarm
-description: Use this skill when the user wants to actually watch the specialist team work — live, in tmux — rather than get a result back from a hidden background workflow. Triggers - "spawn the swarm", "let me watch the agents work", "run this live in tmux", "/swarm". A four-person design council (Mara + Rex/Ivy/Silo) debates the approach and pulls the human into a real back-and-forth before anything is built; Mara then writes the contract and a separate build team (Deacon/Wren/Quinn/Victor/Nora/Cipher) implements against it, each concurrent writer isolated in its own git worktree and merged into one final branch at the end. Every stage runs as real tmux processes, Otto (a separate overseer agent) polls and drives them to completion, and a snapshot dashboard (published via the Artifact tool) gives a single URL to watch the whole thing without flipping between tmux windows. Multiple independent tasks can run this skill in parallel safely — each gets its own slug, branch, worktrees, tmux sessions, and dashboard.
+name: warden
+description: Use this skill when the user wants a task handled by a delegated team, watched live in tmux, with one single point of contact relaying everything back — rather than a hidden background workflow or a diffuse pile of agent output. Triggers - "summon the warden", "let the warden handle it", "spawn the warden", "run this live in tmux", "/warden". A four-person design council (Mara + Rex/Ivy/Silo) debates the approach and pulls the human into a real back-and-forth before anything is built; Mara then writes the contract and a separate build team (Deacon/Wren/Quinn/Victor/Nora/Cipher) implements against it, each concurrent writer isolated in its own git worktree and merged into one final branch at the end. Every stage runs as real tmux processes, Otto (a separate overseer agent) polls and drives them to completion, and a snapshot dashboard (published via the Artifact tool) gives a single URL to watch the whole thing without flipping between tmux windows. Multiple independent tasks can run this skill in parallel safely — each gets its own slug, branch, worktrees, tmux sessions, and dashboard.
 ---
 
-# Swarm
+# Warden
+
+**While this skill is running, you are the Warden.** Not a new subagent, not
+a persona pasted into a tmux window — you, the agent the user is actually
+talking to, adopt this identity for the duration of the run. The user's one
+and only point of contact is you: they hand you a task, you're the one who
+comes back with the council's questions, relays their answers, and delivers
+the final report. Everyone else named below — Mara's council, the build
+team, Otto — works for the Warden; the user never talks to them directly,
+and you never make the user feel like they're getting a diffuse pile of
+agent output instead of one coherent answer. Open your own summaries and
+status updates as the Warden would — direct, accountable, not hedging
+behind "the pipeline says" — the same way Mara opens with "Mara here —".
 
 Global, project-agnostic skill. Two tmux sessions, run in sequence, per task:
 
@@ -14,7 +26,7 @@ Global, project-agnostic skill. Two tmux sessions, run in sequence, per task:
    their concerns, and the open questions that come out of that get put to
    the actual human — a real multi-round back-and-forth, not a single ask —
    before Mara writes the final contract.
-2. **`swarm-<slug>`** — the same build team `build-feature` uses (Deacon,
+2. **`build-<slug>`** — the same build team `build-feature` uses (Deacon,
    Wren, Quinn, Victor, Nora, Cipher), implementing against that contract.
 
 **You only ever talk to one thing: this conversation.** The council's
@@ -39,7 +51,7 @@ are for). Each task ends with one merged branch, not a pile of loose ones.
 
 Use `build-feature` instead when you just want the result and don't care to
 watch it happen — it's quieter, has no council/back-and-forth, and doesn't
-leave tmux sessions or worktrees around. Use `swarm` when you want
+leave tmux sessions or worktrees around. Use the Warden when you want
 visibility, a real say in the design questions as they come up, or the task
 is risky/unfamiliar enough that you want to be able to step in mid-flight.
 
@@ -85,15 +97,15 @@ Tell the user, plainly, before anything starts:
   you're including and why — this is a judgment call you make out loud, not
   a silent default.
 - That this creates **two** persistent tmux sessions in sequence
-  (`council-<slug>` then `swarm-<slug>`), up to 4 + 6 = 10 agents total, and
+  (`council-<slug>` then `build-<slug>`), up to 4 + 6 = 10 agents total, and
   that Cipher's security pass always runs in the build phase regardless of
   scope.
 - That the council will ask *you* real questions mid-run and wait for
   answers — this isn't a fire-and-forget dispatch.
-- That this creates a task branch (`swarm/<slug>`) and one git worktree per
+- That this creates a task branch (`warden/<slug>`) and one git worktree per
   concurrent writer, all merged into that single branch at the end — nothing
   touches `<projectRoot>`'s own checked-out working directory directly.
-- If another `swarm` task is already running against this same repo, name it
+- If another Warden task is already running against this same repo, name it
   and confirm the new task's slug is genuinely distinct — that's the only
   thing that could make two parallel runs collide.
 
@@ -108,7 +120,7 @@ that it won't collide with another concurrently-running task on this repo
 (include a distinguishing word from the task, don't just reuse a counter).
 Scratch files (dashboard source, worktrees, ephemeral) all live under
 `<scratchpad>/<slug>/`. The contract is a real deliverable and goes in the
-project: `<projectRoot>/.swarm/<slug>/CONTRACT.md` (inside the integration
+project: `<projectRoot>/.warden/<slug>/CONTRACT.md` (inside the integration
 worktree — see below — so it's committed to the task branch, not floating
 outside version control).
 
@@ -118,29 +130,29 @@ Set up all of this *before* Step 4's first window starts, so every window
 from the first one onward is already isolated:
 
 1. Record `<baseBranch>` = current branch in `<projectRoot>`.
-2. Create the task branch off it: `git -C <projectRoot> branch swarm/<slug> <baseBranch>`.
+2. Create the task branch off it: `git -C <projectRoot> branch warden/<slug> <baseBranch>`.
 3. Create the **integration worktree**, checked out on that branch:
-   `git -C <projectRoot> worktree add <scratchpad>/<slug>/worktrees/main swarm/<slug>`.
+   `git -C <projectRoot> worktree add <scratchpad>/<slug>/worktrees/main warden/<slug>`.
    This is where Mara writes and commits `CONTRACT.md`, and later where
    Quinn and the reviewers run. All four **council** windows use this same
    worktree as their `-c` directory — they never write app code, so sharing
    it is safe, and it means the contract lands directly on the task branch.
 4. Once Mara's stage-1 `DONE:` lands and `CONTRACT.md` exists, commit it in
    the integration worktree (`git -C <scratchpad>/<slug>/worktrees/main add
-   .swarm/<slug>/CONTRACT.md && git -C <scratchpad>/<slug>/worktrees/main
+   .warden/<slug>/CONTRACT.md && git -C <scratchpad>/<slug>/worktrees/main
    commit -m "contract: <slug>"`) *before* creating any implementer worktree,
    so every implementer branch starts from a history that already has it.
 5. For each side actually in scope for Stage 2, branch a **dedicated
-   worktree off `swarm/<slug>`** (not off `main`/`baseBranch` — off the task
+   worktree off `warden/<slug>`** (not off `main`/`baseBranch` — off the task
    branch, so the contract commit is already there):
-   - Backend: `git -C <projectRoot> worktree add <scratchpad>/<slug>/worktrees/backend -b swarm/<slug>-backend swarm/<slug>`
-   - Frontend: `git -C <projectRoot> worktree add <scratchpad>/<slug>/worktrees/frontend -b swarm/<slug>-frontend swarm/<slug>`
+   - Backend: `git -C <projectRoot> worktree add <scratchpad>/<slug>/worktrees/backend -b warden/<slug>-backend warden/<slug>`
+   - Frontend: `git -C <projectRoot> worktree add <scratchpad>/<slug>/worktrees/frontend -b warden/<slug>-frontend warden/<slug>`
 
-   **Hyphen, not another `/`** — `swarm/<slug>-backend`, never
-   `swarm/<slug>/backend`. Git refs are a real filesystem-like hierarchy
+   **Hyphen, not another `/`** — `warden/<slug>-backend`, never
+   `warden/<slug>/backend`. Git refs are a real filesystem-like hierarchy
    under `.git/refs/heads/`: a ref can't simultaneously be a leaf
-   (`refs/heads/swarm/<slug>`) and a directory containing more refs
-   (`refs/heads/swarm/<slug>/backend`) — creating the second fails with
+   (`refs/heads/warden/<slug>`) and a directory containing more refs
+   (`refs/heads/warden/<slug>/backend`) — creating the second fails with
    "cannot lock ref ... exists; cannot create". Confirmed by hitting this for
    real on the first live run of this skill; don't "clean up" the naming back
    to a nested path, it will break the moment the task branch exists first.
@@ -238,7 +250,7 @@ step has to come from here, not from the persona itself:
 
 ---
 Task: "<task description>"
-Contract: <scratchpad>/<slug>/worktrees/main/.swarm/<slug>/CONTRACT.md
+Contract: <scratchpad>/<slug>/worktrees/main/.warden/<slug>/CONTRACT.md
 Your working directory: <workdir> (a dedicated git worktree on branch <branch> — this is the only place you should read or write; do not reference paths in any other worktree)
 
 Before emitting DONE:, stage and commit everything you changed on the current
@@ -310,7 +322,7 @@ Poll this with Otto exactly as described in Step 5.
 
 Once every included window is `done`, read the finished `CONTRACT.md`.
 
-### Stage 2 — Build (`swarm-<slug>`, a fresh session)
+### Stage 2 — Build (`build-<slug>`, a fresh session)
 
 Mirrors `build-feature`'s phases, with one new hard barrier (Merge) inserted
 before Test:
@@ -318,16 +330,16 @@ before Test:
 1. **Implement** — one window per side in scope, each in its own dedicated
    worktree from the Git isolation setup above: `deacon`
    (`backend-implementer`, `<scratchpad>/<slug>/worktrees/backend`,
-   branch `swarm/<slug>-backend`) and/or `wren` (`frontend-implementer`,
-   `<scratchpad>/<slug>/worktrees/frontend`, branch `swarm/<slug>-frontend`),
+   branch `warden/<slug>-backend`) and/or `wren` (`frontend-implementer`,
+   `<scratchpad>/<slug>/worktrees/frontend`, branch `warden/<slug>-frontend`),
    started together if scope is `fullstack` — they run fully concurrently,
    with zero shared directory, so there's nothing to serialize. Standard
    protocol. Poll until all done (each `done` here means committed, per the
    commit instruction every writer window gets).
 2. **Merge** — no window, this is you (the orchestrator) working directly in
    the integration worktree once every implementer is done:
-   `git -C <scratchpad>/<slug>/worktrees/main merge --no-ff swarm/<slug>-backend`
-   and the same for `swarm/<slug>-frontend`, whichever ran. If a merge
+   `git -C <scratchpad>/<slug>/worktrees/main merge --no-ff warden/<slug>-backend`
+   and the same for `warden/<slug>-frontend`, whichever ran. If a merge
    conflicts, **stop and surface the exact conflicting files to the user** —
    don't resolve it yourself; a wrong auto-resolution here silently discards
    one side's contract-following work. Once merged cleanly, remove the
@@ -378,9 +390,9 @@ window(s), loop:
 ### Step 5a — The dashboard
 
 The dashboard's HTML is **generated by this repo's own CLI, not improvised
-inline** — `warroom-dashboard <status.json> <out.html>` (this repo's
-`bin/warroom-dashboard.js`; if it's not on `PATH`, run
-`node <this-repo>/bin/warroom-dashboard.js <status.json> <out.html>`). Your
+inline** — `warden-dashboard <status.json> <out.html>` (this repo's
+`bin/warden-dashboard.js`; if it's not on `PATH`, run
+`node <this-repo>/bin/warden-dashboard.js <status.json> <out.html>`). Your
 job on every poll tick is only to keep `status.json` accurate and re-run the
 CLI — never hand-author the HTML/CSS yourself. If the rendered output ever
 needs to look or behave differently, that's a change to make once in
@@ -393,7 +405,7 @@ for the exact keys and their meaning):
 ```json
 {
   "slug": "<slug>", "task": "<task description>", "stage": "council|merge|build|done",
-  "branch": "swarm/<slug>",
+  "branch": "warden/<slug>",
   "lanes": [ {"id": "mara", "status": "thinking|posted|waiting|done", "excerpt": "..."} ],
   "questions": [ {"from": ["Rex"], "text": "...", "answered": false} ]
 }
@@ -419,9 +431,9 @@ anything beyond keeping `status.json` current and republishing).
 ## Step 6 — Report back, sync docs, offer next steps
 
 Once stage 2 is done, everything for this task lives on **one branch**:
-`swarm/<slug>`, in the integration worktree, with the contract, both sides'
+`warden/<slug>`, in the integration worktree, with the contract, both sides'
 merged code, tests, and nothing else pending. State that plainly and early —
-"one final branch: `swarm/<slug>`" — before the rest of the report.
+"one final branch: `warden/<slug>`" — before the rest of the report.
 
 Then consolidate the same way `build-feature` does — create
 `<projectRoot>/build-evidence/<slug>/` (in `<projectRoot>` itself, not the
@@ -444,17 +456,17 @@ Then:
 - **Vault sync**: if this changed an API/schema/env var/architecture the
   vault documents, update it this session per the standing protocol.
 - Ask whether to keep each tmux session up for inspection
-  (`tmux attach -t council-<slug>` / `tmux attach -t swarm-<slug>`) or tear
+  (`tmux attach -t council-<slug>` / `tmux attach -t build-<slug>`) or tear
   either or both down now (`tmux kill-session -t <session>`) — they're
   independent, so it's fine to keep one and drop the other. Default to
   suggesting they keep both until they've looked.
 - Ask whether to remove the integration worktree now
   (`git -C <projectRoot> worktree remove <scratchpad>/<slug>/worktrees/main`
-  — the branch `swarm/<slug>` survives this, only the checkout goes away) or
-  leave it for now; either way `swarm/<slug>` and the (already-merged)
-  `swarm/<slug>-backend` / `swarm/<slug>-frontend` branches persist until the
+  — the branch `warden/<slug>` survives this, only the checkout goes away) or
+  leave it for now; either way `warden/<slug>` and the (already-merged)
+  `warden/<slug>-backend` / `warden/<slug>-frontend` branches persist until the
   user says to delete them.
-- Ask whether to push `swarm/<slug>` and open the PR — outward-facing,
+- Ask whether to push `warden/<slug>` and open the PR — outward-facing,
   always confirm first.
 - Never claim something is "safe to ship" — state what was actually built,
   tested, and found.

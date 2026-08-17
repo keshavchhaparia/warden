@@ -1,8 +1,13 @@
 # Issues found running this end to end
 
-Found on the first real run of the `swarm` skill's council mechanism (task:
-adding a `/health` endpoint + status badge to a throwaway scratch app,
-2026-08-17). All four are concrete and reproduced live, not theoretical.
+Found on the first real run of this skill's council mechanism (task: adding
+a `/health` endpoint + status badge to a throwaway scratch app, 2026-08-17).
+All are concrete and reproduced live, not theoretical. Naming note: this
+project was called `warroom`/the skill `swarm` at the time these were found
+and fixed — renamed to Warden shortly after. Literal captured terminal
+output below (error messages, branch names) still shows the old names; they
+were real at the moment of capture. Everything else refers to the current
+name.
 
 ## 1. Mara does not reliably emit the literal `POSITION:`/`DONE:` marker
 
@@ -40,10 +45,11 @@ after the task branch already exists fails outright:
 fatal: cannot lock ref 'refs/heads/swarm/health-check/backend': 'refs/heads/swarm/health-check' exists; cannot create 'refs/heads/swarm/health-check/backend'
 ```
 
-**Fixed** in `SKILL.md`: implementer branches are `swarm/<slug>-backend` /
-`swarm/<slug>-frontend` (hyphen, sibling ref — not nested) with an explicit
-note in the skill explaining why, so it doesn't get "cleaned up" back to the
-more natural-looking nested form later.
+**Fixed** in `SKILL.md` (branch prefix now `warden/` after the rename):
+implementer branches are `warden/<slug>-backend` / `warden/<slug>-frontend`
+(hyphen, sibling ref — not nested) with an explicit note in the skill
+explaining why, so it doesn't get "cleaned up" back to the more
+natural-looking nested form later.
 
 ## 3. A tmux window can silently never get `claude` started
 
@@ -78,8 +84,8 @@ transition still settling), and a redundant second one is harmless.
 
 Every read-only colleague/reviewer persona (Rex, Ivy, Silo, Victor, Nora,
 Cipher, Otto) declares a restricted `tools:` list in its frontmatter and a
-"Boundaries" section saying it never writes application code. In `swarm`'s
-tmux execution model this was **never actually enforced** — each window is
+"Boundaries" section saying it never writes application code. In this
+skill's tmux execution model this was **never actually enforced** — each window is
 a plain `claude` process with every tool available by default; the
 frontmatter's `tools:` field only gets enforced by the harness when a
 persona runs through the proper Agent/Task subagent mechanism (as
