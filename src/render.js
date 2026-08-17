@@ -1,7 +1,14 @@
-// Zero-dependency renderer: status object -> dashboard.html string.
+// Zero-dependency renderer: status data -> dashboard.html string.
 // Kept deliberately dependency-free (just string templating) so it can be
-// required directly or run via the bin/warroom-dashboard.js CLI without an
+// required directly or run via the bin/warden-dashboard.js CLI without an
 // install step.
+//
+// Two shapes in, one page out:
+//   - a single task object (see README.md "status.json shape") -> that
+//     task's board, standalone.
+//   - { tasks: [task, task, ...] } -> ALL active tasks stacked on one page,
+//     one URL, so there's always exactly one place to check "what's Warden
+//     doing right now" regardless of how many tasks are running.
 'use strict';
 
 const IDENTITY = {
@@ -24,10 +31,16 @@ const STATUS_LABEL = {
   done: 'done',
 };
 
+const STAGE_LABEL = { council: 'COUNCIL', merge: 'MERGE', build: 'BUILD', test: 'TEST', review: 'REVIEW', done: 'DONE' };
+
 function esc(s) {
   return String(s || '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
+}
+
+function titleCase(s) {
+  return String(s).charAt(0).toUpperCase() + String(s).slice(1);
 }
 
 function renderLane(lane) {
@@ -47,10 +60,6 @@ function renderLane(lane) {
     </li>`;
 }
 
-function titleCase(s) {
-  return String(s).charAt(0).toUpperCase() + String(s).slice(1);
-}
-
 function renderQuestion(q) {
   const tags = (q.from || []).map((t) => `<span class="qtag">${esc(t)}</span>`).join(' ');
   let body;
@@ -65,17 +74,17 @@ function renderQuestion(q) {
   return `<li class="${cls}">${tags}${body}</li>`;
 }
 
-/** @param {object} status - see README.md "status.json shape" */
-function renderDashboard(status) {
+/** One task's board: header + lanes + question thread. No <title>/<style>/outer wrapper — composed by renderPage(). */
+function renderTaskBoard(status) {
   const data = status || {};
   const slug = data.slug || 'task';
   const task = data.task || '';
   const stage = data.stage || 'council';
-  const branch = data.branch || `swarm/${slug}`;
+  const branch = data.branch || `warden/${slug}`;
   const lanes = data.lanes || [];
   const questions = data.questions || [];
 
-  const stageLabel = { council: 'COUNCIL', merge: 'MERGE', build: 'BUILD', done: 'DONE' }[stage] || String(stage).toUpperCase();
+  const stageLabel = STAGE_LABEL[stage] || String(stage).toUpperCase();
   const lanesHtml = lanes.length
     ? lanes.map(renderLane).join('\n')
     : '<li class="lane-empty">no windows open yet</li>';
@@ -90,7 +99,19 @@ function renderDashboard(status) {
     </section>`;
   }
 
-  return `<title>Warden — ${esc(slug)}</title>
+  return `
+  <section class="task-board" id="task-${esc(slug)}">
+    <header>
+      <h1>${esc(task) || 'Untitled task'}</h1>
+      <span class="stage-pill">${stageLabel}</span>
+      <span class="branch-chip">${esc(branch)}</span>
+    </header>
+    <ul class="lanes">${lanesHtml}
+    </ul>${qSection}
+  </section>`;
+}
+
+const STYLE = `
 <style>
   :root {
     --bg: #F6F7F9; --surface: #FFFFFF; --border: #E2E5EA;
@@ -125,7 +146,17 @@ function renderDashboard(status) {
     background: var(--bg); color: var(--text); font-family: var(--sans);
     margin: 0; padding: 2rem 1.25rem 4rem; min-height: 100vh;
   }
-  .board { max-width: 720px; margin: 0 auto; }
+  .page { max-width: 720px; margin: 0 auto; }
+  .page-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;
+  }
+  .page-head h0 {
+    font-size: 1.3rem; font-weight: 700; margin: 0; display: block;
+  }
+  .updated { font: 0.72rem var(--mono); color: var(--text-muted); }
+  .task-board { margin-bottom: 1.75rem; }
+  .task-board + .task-board { padding-top: 1.75rem; border-top: 1px dashed var(--border); }
   header {
     background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
     padding: 1.1rem 1.25rem; margin-bottom: 1.25rem;
@@ -141,7 +172,6 @@ function renderDashboard(status) {
     font: 0.78rem var(--mono); color: var(--text-muted);
     border: 1px solid var(--border); border-radius: 5px; padding: 0.25rem 0.55rem;
   }
-  .updated { font: 0.72rem var(--mono); color: var(--text-muted); width: 100%; }
   ul.lanes { list-style: none; margin: 0 0 1.25rem; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
   .lane {
     display: flex; gap: 0.85rem; background: var(--surface); border: 1px solid var(--border);
@@ -176,26 +206,40 @@ function renderDashboard(status) {
   .qtext { margin: 0.15rem 0; font-size: 0.88rem; }
   .qanswer { margin: 0.2rem 0 0; font-size: 0.85rem; color: var(--ok); }
   .qpending { margin: 0.2rem 0 0; font-size: 0.8rem; color: var(--wait); font-style: italic; }
-</style>
-<div class="board">
-  <header>
-    <h1>${esc(task) || 'Untitled task'}</h1>
-    <span class="stage-pill">${stageLabel}</span>
-    <span class="branch-chip">${esc(branch)}</span>
-    <span class="updated" id="updated">last updated just now</span>
-  </header>
-  <ul class="lanes">${lanesHtml}
-  </ul>${qSection}
-</div>
+  .empty-state { color: var(--text-muted); font-size: 0.9rem; padding: 2rem 0; text-align: center; }
+</style>`;
+
+const SCRIPT = `
 <script>
   var start = Date.now();
   setInterval(function() {
     var s = Math.round((Date.now() - start) / 1000);
-    document.getElementById('updated').textContent = 'last updated ' + s + 's ago';
+    var el = document.getElementById('updated');
+    if (el) el.textContent = 'last updated ' + s + 's ago';
   }, 1000);
   setTimeout(function() { location.reload(); }, 25000);
-</script>
+</script>`;
+
+/** @param {object|{tasks:object[]}} input - a single task's status, or {tasks:[...]} for all active tasks on one page */
+function renderDashboard(input) {
+  const data = input || {};
+  const tasks = Array.isArray(data.tasks) ? data.tasks : [data];
+  const title = tasks.length === 1 ? `Warden — ${esc(tasks[0].slug || 'task')}` : `Warden — ${tasks.length} active tasks`;
+  const heading = tasks.length === 1 ? '' : `
+  <div class="page-head">
+    <h0>Warden — active tasks</h0>
+    <span class="updated" id="updated">last updated just now</span>
+  </div>`;
+  const singleUpdated = tasks.length === 1 ? `<span class="updated" id="updated">last updated just now</span>` : '';
+  const body = tasks.length
+    ? tasks.map(renderTaskBoard).join('\n')
+    : '<p class="empty-state">No active Warden tasks right now.</p>';
+
+  return `<title>${title}</title>${STYLE}
+<div class="page">${heading}${singleUpdated}
+  ${body}
+</div>${SCRIPT}
 `;
 }
 
-module.exports = { renderDashboard, IDENTITY, STATUS_LABEL };
+module.exports = { renderDashboard, renderTaskBoard, IDENTITY, STATUS_LABEL };

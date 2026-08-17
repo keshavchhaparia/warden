@@ -17,6 +17,13 @@ CLI processes in tmux, one per window, so you can attach and watch any of
 them directly if you want to, even though the Warden is who actually
 reports back.
 
+**Visibility is unconditional, not something you have to ask for.** The
+Warden publishes the dashboard before the very first window of a task even
+opens, not after you notice nothing's been shown yet. One URL covers every
+task running in the conversation — if you already have the link from an
+earlier task, a new one just shows up on the same board rather than getting
+its own link.
+
 This repo exists for the same reason [vellum-review](https://github.com/keshavchhaparia/vellum)
 does: keep an agent-facing tool's actual logic in one versioned place instead
 of letting it drift into an inline improvisation every time the skill runs.
