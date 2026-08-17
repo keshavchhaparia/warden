@@ -1,0 +1,25 @@
+{
+  "name": "warroom",
+  "version": "0.1.0",
+  "description": "Council-of-architects + build-team subagent pipeline for Claude Code (the `swarm` skill), plus a zero-dependency CLI that renders the live status dashboard the skill publishes as it runs.",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "commonjs",
+  "bin": {
+    "warroom-dashboard": "bin/warroom-dashboard.js"
+  },
+  "main": "src/render.js",
+  "files": [
+    "bin",
+    "src",
+    "agents",
+    "SKILL.md",
+    "README.md",
+    "ISSUES.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {},
+  "keywords": ["claude-code", "subagents", "tmux", "swarm", "dashboard"]
+}

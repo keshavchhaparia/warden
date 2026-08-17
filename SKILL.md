@@ -1,0 +1,427 @@
+---
+name: swarm
+description: Use this skill when the user wants to actually watch the specialist team work — live, in tmux — rather than get a result back from a hidden background workflow. Triggers - "spawn the swarm", "let me watch the agents work", "run this live in tmux", "/swarm". A four-person design council (Mara + Rex/Ivy/Silo) debates the approach and pulls the human into a real back-and-forth before anything is built; Mara then writes the contract and a separate build team (Deacon/Wren/Quinn/Victor/Nora/Cipher) implements against it, each concurrent writer isolated in its own git worktree and merged into one final branch at the end. Every stage runs as real tmux processes, Otto (a separate overseer agent) polls and drives them to completion, and a snapshot dashboard (published via the Artifact tool) gives a single URL to watch the whole thing without flipping between tmux windows. Multiple independent tasks can run this skill in parallel safely — each gets its own slug, branch, worktrees, tmux sessions, and dashboard.
+---
+
+# Swarm
+
+Global, project-agnostic skill. Two tmux sessions, run in sequence, per task:
+
+1. **`council-<slug>`** — Mara (architect) plus three specialist colleagues,
+   each owning one lens: **Rex** (scaling & robustness), **Ivy** (adversarial
+   — what could go wrong, blast radius on existing features), **Silo**
+   (deployment — where/how this ships). They investigate independently, post
+   their concerns, and the open questions that come out of that get put to
+   the actual human — a real multi-round back-and-forth, not a single ask —
+   before Mara writes the final contract.
+2. **`swarm-<slug>`** — the same build team `build-feature` uses (Deacon,
+   Wren, Quinn, Victor, Nora, Cipher), implementing against that contract.
+
+**You only ever talk to one thing: this conversation.** The council's
+consolidated questions and the final report are the only things that reach
+you — cross-colleague and cross-specialist coordination happens entirely
+between the tmux windows and Otto, never by routing back through you.
+
+Both sessions run as **real, live `claude` processes**, one per tmux window —
+you can `tmux attach` to either at any point. A single dashboard page (same
+URL for the whole run) is republished on the same cadence Otto polls at, so
+you don't have to attach and flip between windows to follow along.
+
+**Isolation, from the start**: every window for a task operates inside a git
+worktree dedicated to that task, never directly in `<projectRoot>`'s own
+working directory — see "Git isolation" under Step 4. This is what makes two
+things safe: concurrent writers within one task (Deacon and Wren can never
+collide on a file, even the same path, because they're physically in separate
+directories) and multiple independent tasks running this skill at the same
+time (different slug → different branch → different worktrees → zero shared
+mutable state besides the underlying `.git`, which is exactly what worktrees
+are for). Each task ends with one merged branch, not a pile of loose ones.
+
+Use `build-feature` instead when you just want the result and don't care to
+watch it happen — it's quieter, has no council/back-and-forth, and doesn't
+leave tmux sessions or worktrees around. Use `swarm` when you want
+visibility, a real say in the design questions as they come up, or the task
+is risky/unfamiliar enough that you want to be able to step in mid-flight.
+
+## Step 0 — Confirm the environment is actually usable
+
+```
+command -v tmux || echo MISSING_TMUX
+command -v claude || echo MISSING_CLAUDE
+(cd <projectRoot> && git rev-parse --is-inside-work-tree) || echo MISSING_GIT_REPO
+```
+
+If `tmux` is missing, stop and give the one-line install fix (`brew install
+tmux`) rather than trying to work around it — this skill's entire value is
+the visible tmux session. If `claude` isn't on `PATH`, stop; each window
+needs to launch its own fresh instance. If `<projectRoot>` isn't a git repo,
+stop — the worktree isolation in Step 4 requires one; there's no meaningful
+fallback that still gets you real isolation, so don't silently skip it and
+run everyone in the shared directory instead.
+
+## Step 1 — Establish the task (same discipline as `build-feature`)
+
+Work through vault → tickets → git → the user's own description, in that
+order, stopping as soon as it's clear; ask one focused question only if all
+of those fail. Produce a concrete **task description** (2-5 sentences), and
+note whether this is a **fresh build** or an **add-on to an existing
+feature** — that classification decides Ivy's brief and the council roster
+below.
+
+## Step 2 — Determine scope
+
+Same as `build-feature`: classify this specific task as `backend`,
+`frontend`, or `fullstack`, and flag (don't silently ignore) any shared-file
+conflict risk between Deacon and Wren in a monorepo.
+
+## Step 3 — Confirm before spawning anything
+
+Tell the user, plainly, before anything starts:
+
+- The task description and scope.
+- The council roster: Mara always, Rex and Silo when the task is a fresh
+  build or plausibly changes scale/deploy shape, Ivy always (blast-radius
+  review is her job on every task, not just add-ons). State which of Rex/Silo
+  you're including and why — this is a judgment call you make out loud, not
+  a silent default.
+- That this creates **two** persistent tmux sessions in sequence
+  (`council-<slug>` then `swarm-<slug>`), up to 4 + 6 = 10 agents total, and
+  that Cipher's security pass always runs in the build phase regardless of
+  scope.
+- That the council will ask *you* real questions mid-run and wait for
+  answers — this isn't a fire-and-forget dispatch.
+- That this creates a task branch (`swarm/<slug>`) and one git worktree per
+  concurrent writer, all merged into that single branch at the end — nothing
+  touches `<projectRoot>`'s own checked-out working directory directly.
+- If another `swarm` task is already running against this same repo, name it
+  and confirm the new task's slug is genuinely distinct — that's the only
+  thing that could make two parallel runs collide.
+
+This is a bigger blast radius than a single edit and leaves live processes,
+branches, and worktrees running — always confirm before dispatch, even for a
+small task.
+
+## Step 4 — Set up the sessions and run the pipeline
+
+Pick a filesystem-safe `<slug>` from the task description — unique enough
+that it won't collide with another concurrently-running task on this repo
+(include a distinguishing word from the task, don't just reuse a counter).
+Scratch files (dashboard source, worktrees, ephemeral) all live under
+`<scratchpad>/<slug>/`. The contract is a real deliverable and goes in the
+project: `<projectRoot>/.swarm/<slug>/CONTRACT.md` (inside the integration
+worktree — see below — so it's committed to the task branch, not floating
+outside version control).
+
+### Git isolation — branch and worktrees, before any window opens
+
+Set up all of this *before* Step 4's first window starts, so every window
+from the first one onward is already isolated:
+
+1. Record `<baseBranch>` = current branch in `<projectRoot>`.
+2. Create the task branch off it: `git -C <projectRoot> branch swarm/<slug> <baseBranch>`.
+3. Create the **integration worktree**, checked out on that branch:
+   `git -C <projectRoot> worktree add <scratchpad>/<slug>/worktrees/main swarm/<slug>`.
+   This is where Mara writes and commits `CONTRACT.md`, and later where
+   Quinn and the reviewers run. All four **council** windows use this same
+   worktree as their `-c` directory — they never write app code, so sharing
+   it is safe, and it means the contract lands directly on the task branch.
+4. Once Mara's stage-1 `DONE:` lands and `CONTRACT.md` exists, commit it in
+   the integration worktree (`git -C <scratchpad>/<slug>/worktrees/main add
+   .swarm/<slug>/CONTRACT.md && git -C <scratchpad>/<slug>/worktrees/main
+   commit -m "contract: <slug>"`) *before* creating any implementer worktree,
+   so every implementer branch starts from a history that already has it.
+5. For each side actually in scope for Stage 2, branch a **dedicated
+   worktree off `swarm/<slug>`** (not off `main`/`baseBranch` — off the task
+   branch, so the contract commit is already there):
+   - Backend: `git -C <projectRoot> worktree add <scratchpad>/<slug>/worktrees/backend -b swarm/<slug>-backend swarm/<slug>`
+   - Frontend: `git -C <projectRoot> worktree add <scratchpad>/<slug>/worktrees/frontend -b swarm/<slug>-frontend swarm/<slug>`
+
+   **Hyphen, not another `/`** — `swarm/<slug>-backend`, never
+   `swarm/<slug>/backend`. Git refs are a real filesystem-like hierarchy
+   under `.git/refs/heads/`: a ref can't simultaneously be a leaf
+   (`refs/heads/swarm/<slug>`) and a directory containing more refs
+   (`refs/heads/swarm/<slug>/backend`) — creating the second fails with
+   "cannot lock ref ... exists; cannot create". Confirmed by hitting this for
+   real on the first live run of this skill; don't "clean up" the naming back
+   to a nested path, it will break the moment the task branch exists first.
+   
+   Deacon and Wren each get exactly one of these as their `-c` directory —
+   never the integration worktree, never each other's. This is what makes
+   them safe to run fully concurrently even if their work happens to touch
+   the same file path: they're physically separate checkouts, so there's no
+   simultaneous-write race, only an ordinary merge afterward.
+
+### Starting a window (used in both sessions)
+
+Every specialist window, in either session, follows the same recipe, except
+`<workdir>` is **not** `<projectRoot>` — it's whichever worktree that window
+owns (integration worktree for all of stage 1 plus Quinn/Victor/Nora/Cipher
+in stage 2; the dedicated backend/frontend worktree for Deacon/Wren
+respectively). To start window `<name>` in session `<session>` running
+persona `<agent-file>`:
+
+```bash
+tmux new-window -t <session> -n <name> -c <workdir>
+tmux send-keys -t <session>:<name> "claude" Enter
+sleep 2   # let the CLI finish initializing before the first message
+```
+
+(For the very first window of a session, use `tmux new-session -d -s
+<session> -n <name> -c <workdir>` instead of `new-window`.)
+
+Then send the actual task as the first message. Build it by reading
+`~/.claude/agents/<agent-file>.md`, taking everything **after** the
+frontmatter (the persona's full system prompt — don't paraphrase it, paste it
+in full), and appending the task-specific context and whichever protocol
+applies (council protocol below, or the standard one). For any window that
+writes files (Deacon, Wren, Quinn), also append an explicit commit
+instruction — their personas are shared with `build-feature`, which doesn't
+use branches this way, so the commit step has to come from here, not from
+the persona itself:
+
+```bash
+tmux send-keys -t <session>:<name> "$(cat <<'PROMPT'
+<full body of ~/.claude/agents/<agent-file>.md, everything after the frontmatter>
+
+---
+Task: "<task description>"
+Contract: <scratchpad>/<slug>/worktrees/main/.swarm/<slug>/CONTRACT.md
+Your working directory: <workdir> (a dedicated git worktree on branch <branch> — this is the only place you should read or write; do not reference paths in any other worktree)
+
+Before emitting DONE:, stage and commit everything you changed on the current
+branch with a clear message. An uncommitted DONE: is not actually done.
+
+<PROTOCOL — see below>
+PROMPT
+)" Enter
+```
+
+Every window's full transcript is its own log — read it directly with
+`tmux capture-pane -t <session>:<name> -p -S -2000` whenever you need a
+snapshot; there's no separate log file to keep in sync.
+
+### Stage 1 — Council (`council-<slug>`, in the integration worktree)
+
+Start one window per colleague you decided to include in Step 3: `mara`
+(`architect`), `rex` (`scaling-architect`), `ivy` (`adversarial-architect`),
+`silo` (`deployment-architect`) — all four with `<workdir>` set to
+`<scratchpad>/<slug>/worktrees/main`.
+
+**Council protocol** (send this instead of the standard QUESTION:/DONE: one,
+for round 1 only):
+
+```
+COUNCIL PROTOCOL — Round 1:
+Investigate independently from your own lens only — do not assume what your
+colleagues will say. When ready, output a line starting exactly with
+"POSITION:" followed by your concerns and open questions, then stop and wait.
+Do not output DONE: yet — round 1 is investigation only.
+```
+
+Round 1 is mechanical to detect — no judgment involved — so poll it directly
+yourself (grep each pane's capture for a `POSITION:` line) rather than
+invoking Otto for it. Once every included window has posted `POSITION:`:
+
+1. **Consolidate.** Read all posted positions and merge them into one deduped
+   question list, tagged by colleague (a question two colleagues both raised
+   is one line, not two). This is your job as orchestrator, not Otto's — it
+   needs judgment about the *user's* priorities, not the specialists'.
+2. **Ask the human.** Relay the consolidated list in the main conversation —
+   `AskUserQuestion` for closed-ended items, plain text for open ones. This
+   can and should be genuinely multi-round: don't force everything into one
+   batch if answers naturally raise follow-ups.
+3. **Feed answers back.** Send the user's answers into all four windows as
+   shared context, then switch to the **standard protocol** below for any
+   further rounds — capped at 2 more rounds total before you tell the
+   colleagues to finalize with what they have and flag remaining gaps as
+   open questions in their section instead of blocking further.
+4. **Mara finalizes.** Once Rex/Ivy/Silo have each sent their finished
+   section text (via their own `DONE:`) and Mara has synthesized them into
+   `CONTRACT.md` per her "Council mode" instructions, her `DONE:` closes the
+   stage.
+
+**Standard protocol** (round 2+, and every window in stage 2):
+
+```
+PROTOCOL: If you reach a decision you cannot make confidently from the
+contract and task alone, output a line starting exactly with "QUESTION:"
+followed by your exact question, then stop and wait for a reply in this same
+conversation — do not guess past that point. When you have completely
+finished, output a line starting exactly with "DONE:" followed by a concise,
+concrete summary and stop.
+```
+
+Poll this with Otto exactly as described in Step 5.
+
+Once every included window is `done`, read the finished `CONTRACT.md`.
+
+### Stage 2 — Build (`swarm-<slug>`, a fresh session)
+
+Mirrors `build-feature`'s phases, with one new hard barrier (Merge) inserted
+before Test:
+
+1. **Implement** — one window per side in scope, each in its own dedicated
+   worktree from the Git isolation setup above: `deacon`
+   (`backend-implementer`, `<scratchpad>/<slug>/worktrees/backend`,
+   branch `swarm/<slug>-backend`) and/or `wren` (`frontend-implementer`,
+   `<scratchpad>/<slug>/worktrees/frontend`, branch `swarm/<slug>-frontend`),
+   started together if scope is `fullstack` — they run fully concurrently,
+   with zero shared directory, so there's nothing to serialize. Standard
+   protocol. Poll until all done (each `done` here means committed, per the
+   commit instruction every writer window gets).
+2. **Merge** — no window, this is you (the orchestrator) working directly in
+   the integration worktree once every implementer is done:
+   `git -C <scratchpad>/<slug>/worktrees/main merge --no-ff swarm/<slug>-backend`
+   and the same for `swarm/<slug>-frontend`, whichever ran. If a merge
+   conflicts, **stop and surface the exact conflicting files to the user** —
+   don't resolve it yourself; a wrong auto-resolution here silently discards
+   one side's contract-following work. Once merged cleanly, remove the
+   now-empty-of-purpose implementer worktrees
+   (`git -C <projectRoot> worktree remove <scratchpad>/<slug>/worktrees/backend`,
+   same for `frontend`) — their branches stay, in case anyone wants to
+   inspect a side's work in isolation later.
+3. **Test** — one window, `quinn` (`test-writer`), in the **integration
+   worktree** (now containing the merged code from both sides), given both
+   implementers' done-summaries. Poll until done.
+4. **Review** — one window per applicable reviewer: `victor`
+   (`backend-quality`) and/or `nora` (`frontend-quality`) per scope, and
+   `cipher` (`security-reviewer`) **always**, all in the integration
+   worktree, all started together. Poll until all done. Running review
+   against the merged result (not each side in isolation) is deliberate — an
+   integration bug at the seam only shows up once both sides are actually
+   together.
+
+Silo does not get a window here — his responsibility ended when his section
+landed in the contract.
+
+## Step 5 — The polling loop (Otto's job, repeated)
+
+Used for stage 1's round 2+ and all of stage 2. After starting a stage's
+window(s), loop:
+
+1. For each active window, capture its tail:
+   `tmux capture-pane -t <session>:<name> -p -S -500`.
+2. Invoke the `overseer` agent (Otto) with: the contract's content (or, in
+   council round 2+, the consolidated Q&A so far), the task description, and
+   every active window's name + captured tail. Parse the
+   ```otto-verdict``` block from its reply.
+3. For each window verdict:
+   - `working` — nothing to do, keep polling.
+   - `question_answered` — send Otto's answer back into that exact window:
+     `tmux send-keys -t <session>:<name> "<answer>" Enter`.
+   - `needs_human` — stop and relay the exact question to the user; once they
+     answer, send their reply into the window the same way and resume
+     polling.
+   - `done` — record the summary, stop polling that window.
+4. **Regenerate the dashboard** (Step 5a below) on every poll tick, not just
+   at stage boundaries.
+5. Space polls out — every 20-30s is reasonable for real code changes. If a
+   window shows no change across several consecutive polls and isn't done,
+   surface that to the user rather than polling silently forever.
+6. When every window in the current stage is `done`, move to the next stage.
+
+### Step 5a — The dashboard
+
+The dashboard's HTML is **generated by this repo's own CLI, not improvised
+inline** — `warroom-dashboard <status.json> <out.html>` (this repo's
+`bin/warroom-dashboard.js`; if it's not on `PATH`, run
+`node <this-repo>/bin/warroom-dashboard.js <status.json> <out.html>`). Your
+job on every poll tick is only to keep `status.json` accurate and re-run the
+CLI — never hand-author the HTML/CSS yourself. If the rendered output ever
+needs to look or behave differently, that's a change to make once in
+`src/render.js` in this repo, so every future run benefits, not a one-off
+edit to a generated file.
+
+`status.json` shape (see `src/render.js`'s `IDENTITY`/`STATUS_LABEL` maps
+for the exact keys and their meaning):
+
+```json
+{
+  "slug": "<slug>", "task": "<task description>", "stage": "council|merge|build|done",
+  "branch": "swarm/<slug>",
+  "lanes": [ {"id": "mara", "status": "thinking|posted|waiting|done", "excerpt": "..."} ],
+  "questions": [ {"from": ["Rex"], "text": "...", "answered": false} ]
+}
+```
+
+On every poll tick (both stages): capture every currently-active window's
+tail, update `<scratchpad>/<slug>/status.json` to match (one lane per
+specialist with a window open so far this run — council lanes first, then
+build lanes once stage 2 starts — plus the live consolidated question list
+during council), then run the CLI to produce
+`<scratchpad>/<slug>/dashboard.html`. Before the first tick this run, load
+the `artifact-design` skill once and pick a favicon; keep it stable across
+every republish of this run.
+
+Publish the CLI's output with the `Artifact` tool to the **same `file_path`
+every tick** (so the URL never changes across the whole run — stage 1 and
+stage 2 share one dashboard). Only give the user the URL once, the first
+time it's published; after that it's understood to be the same link,
+live-updating every poll tick (the page self-reloads client-side every 25s —
+see `src/render.js` — so an open tab tracks progress without you doing
+anything beyond keeping `status.json` current and republishing).
+
+## Step 6 — Report back, sync docs, offer next steps
+
+Once stage 2 is done, everything for this task lives on **one branch**:
+`swarm/<slug>`, in the integration worktree, with the contract, both sides'
+merged code, tests, and nothing else pending. State that plainly and early —
+"one final branch: `swarm/<slug>`" — before the rest of the report.
+
+Then consolidate the same way `build-feature` does — create
+`<projectRoot>/build-evidence/<slug>/` (in `<projectRoot>` itself, not the
+worktree, since it's a report artifact, not code — copy it in from the
+integration worktree after generating it there, or generate it directly in
+`<projectRoot>` and reference the branch by name), copy the contract in (all
+four sections — Mara's plus Rex's/Ivy's/Silo's, whichever ran), write
+`REPORT.md` (council decision summary and open questions carried into the
+contract, what was implemented per side, test results, quality findings by
+severity with Cipher's security findings in their own labeled subsection, and
+the final dashboard URL), and fill the project's real PR template (or
+`~/.claude/skills/e2e-verify/PR_TEMPLATE.md` as fallback) into
+`PR_DESCRIPTION.md` — faithfully, only from what this run actually produced.
+
+Then:
+
+- Lead with any blocker-severity finding, Cipher's separately from
+  Victor/Nora's, same as `build-feature`. Surface Ivy's risk register
+  entries too — she found them for a reason.
+- **Vault sync**: if this changed an API/schema/env var/architecture the
+  vault documents, update it this session per the standing protocol.
+- Ask whether to keep each tmux session up for inspection
+  (`tmux attach -t council-<slug>` / `tmux attach -t swarm-<slug>`) or tear
+  either or both down now (`tmux kill-session -t <session>`) — they're
+  independent, so it's fine to keep one and drop the other. Default to
+  suggesting they keep both until they've looked.
+- Ask whether to remove the integration worktree now
+  (`git -C <projectRoot> worktree remove <scratchpad>/<slug>/worktrees/main`
+  — the branch `swarm/<slug>` survives this, only the checkout goes away) or
+  leave it for now; either way `swarm/<slug>` and the (already-merged)
+  `swarm/<slug>-backend` / `swarm/<slug>-frontend` branches persist until the
+  user says to delete them.
+- Ask whether to push `swarm/<slug>` and open the PR — outward-facing,
+  always confirm first.
+- Never claim something is "safe to ship" — state what was actually built,
+  tested, and found.
+
+## A known rough edge
+
+This drives real `claude` CLI processes through tmux by scraping their
+rendered pane text for literal marker lines (`POSITION:`, `QUESTION:`,
+`DONE:`) — it's not using a structured protocol the way `build-feature`'s
+`Workflow` schema does, so it's inherently less bulletproof: a specialist
+that never emits its marker will poll forever until you notice via Step 5's
+stall check, and pane text can wrap or scroll in ways that make a marker
+briefly hard to `grep`. The council's consolidation step adds a second rough
+edge on top of that: it's your judgment call which questions from four
+independent panes are actually the same question — if you split one question
+into two by wording it differently per colleague, the user gets asked twice
+for no reason. The Merge sub-step is a third: it's a real `git merge`, so a
+genuine conflict is possible even with a good contract (both sides touching
+one shared file is exactly the case Step 2 asks you to flag up front) — when
+it happens, stop and hand the actual conflicting hunks to the user rather
+than guessing which side's intent should win. Treat the first real run of
+this skill as a test of the mechanism itself, not just the task — if a
+window's output looks garbled, a marker isn't picked up, the dashboard goes
+stale, or a worktree/branch is left dangling after a crash, that's this
+skill's plumbing to fix, not the task.
