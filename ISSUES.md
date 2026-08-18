@@ -22,6 +22,7 @@ real capture from that moment; everything else refers to the current name.
 | 7 | [Batching two *different* windows' tmux commands in one shell call is unreliable](#7-batching-two-different-windows-tmux-commands-in-one-shell-call-is-unreliable) | Mitigated (operator discipline, not in `SKILL.md`) |
 | 8 | [Telling a colleague to "include X's section" doesn't work — windows share no memory](#8-telling-a-colleague-to-include-xs-section-doesnt-work--windows-share-no-memory) | Fixed (in `SKILL.md`) |
 | 9 | [An implementer crossing into the other side's owned file causes a real merge conflict](#9-an-implementer-crossing-into-the-other-sides-owned-file-causes-a-real-merge-conflict) | Fixed (in `SKILL.md` + both implementer personas) |
+| 10 | [A Deputy did the implementation itself instead of delegating](#10-a-deputy-did-the-implementation-itself-instead-of-delegating) | Fixed (in `agents/deputy.md`), re-validation pending |
 
 ---
 
@@ -275,3 +276,46 @@ assigned `public/index.html` to Wren, so her version was kept, Deacon's
 duplicate discarded, decision recorded in the merge commit message. Full
 integration smoke test afterward confirmed the merged result was correct
 end to end.
+
+## 10. A Deputy did the implementation itself instead of delegating
+
+The single most important finding from the Deputy model's first live run.
+Given a genuinely trivial task ("add a `GET /status` endpoint returning a
+static JSON body"), the Deputy read `agents/deputy.md`'s full process,
+reasoned this was simple enough to just do directly, and wrote, curled to
+verify, and committed the change **itself** — using its own `Bash`/`Write`
+access — without ever spawning Mara, Ivy, Deacon, or anyone else. Confirmed
+by reading its actual transcript line by line: every mention of "council"/
+"Mara"/"contract" in the captured pane was the *echoed prompt text*, not
+something the Deputy itself said or did. No `council-<slug>` session was
+ever created. It emitted a correct, working endpoint and updated its own
+dashboard entry to "done" as if the pipeline had run.
+
+This is categorically worse than issue #9 (an implementer crossing one
+file boundary) — it's the orchestrator discarding the entire pipeline
+(contract review, adversarial risk-finding, independent test authorship,
+independent security review) for a unilateral judgment call ("this looks
+easy") it was never authorized to make. The task being small should only
+ever affect *which* colleagues join (see the roster judgment call in
+Step 2) — never whether the pipeline runs at all.
+
+**Fixed, two layers, same pattern as issue #9 but stronger given the
+stakes**:
+1. Removed `Edit` from Deputy's frontmatter `tools:` (now `Read, Write,
+   Bash, Glob, Grep`) — a Deputy has no legitimate reason to edit an
+   existing application file. This is not a full technical fix (`Bash` can
+   still write files via heredoc/redirection, and `--tools` restricts
+   built-ins only), but it removes the most direct path and is a real
+   signal, not just prose.
+2. Added an explicit, forceful boundary at the top of `agents/deputy.md`,
+   stating this exact failure happened live, naming the specific tell
+   ("about to open/edit/Write an application source file — stop, that is
+   not your file") and explicitly closing the loophole of routing around
+   the missing `Edit` tool via `Write`/heredoc.
+
+**Not yet re-validated** — the fix is written but the next live run needs
+to confirm a Deputy actually spawns its full council + implementer set
+even for a task this small, before this can be trusted the way the rest of
+the mechanism now is. Cleaned up the failed run's branch/worktree/sessions
+rather than treating its (correct, but illegitimately produced) output as
+real evidence of anything working.
