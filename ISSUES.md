@@ -319,3 +319,31 @@ even for a task this small, before this can be trusted the way the rest of
 the mechanism now is. Cleaned up the failed run's branch/worktree/sessions
 rather than treating its (correct, but illegitimately produced) output as
 real evidence of anything working.
+
+## 11. Deputy had no way to actually invoke Otto — improvised a live tmux window instead
+
+Found on the Deputy model's second live run (after fixing issue #10):
+`agents/deputy.md` instructs "invoke the overseer agent (Otto)" as if this
+is straightforward, but Deputy's own `--tools` restriction never included
+`Task` — the tool actually needed to call a subagent. Deputy is a real,
+tool-restricted `claude` process, so it genuinely could not do what its own
+instructions told it to do. It worked around the gap by spawning a live
+`otto` tmux window instead and (presumably) sending it snapshots the same
+way it does for Mara/Ivy — which defeats Otto's entire design: his own
+persona file states he's deliberately stateless, no memory between calls,
+every call must be self-contained. A persistent tmux process built up
+whatever conversational state it wants across turns; nothing enforces the
+statelessness that the polling loop's correctness actually depends on.
+
+**Fixed**: added `Task` to Deputy's frontmatter `tools:` and the `--tools`
+flag in `SKILL.md`'s spawn command. `agents/deputy.md`'s Step 4 now says
+explicitly to invoke Otto via the `Task` tool (a real subagent call) and
+treats "no `Task` available" as a `QUESTION-FOR-WARDEN:`, not license to
+improvise a tmux-window workaround.
+
+General lesson worth stating plainly: every time a persona's instructions
+reference a tool or mechanism, check that the actual `--tools` restriction
+it's launched with can do that thing — this is now the second time
+(alongside issue #4/#9's tool-enforcement fixes) that a documented
+capability turned out to be unreachable given how the window was actually
+launched.

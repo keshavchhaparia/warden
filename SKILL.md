@@ -108,7 +108,7 @@ permanently):
 
 ```bash
 tmux new-session -d -s deputy-<slug> -n deputy -c <projectRoot> -x 220 -y 3000
-tmux send-keys -t deputy-<slug>:deputy 'claude --tools "Read,Write,Bash,Glob,Grep"' Enter
+tmux send-keys -t deputy-<slug>:deputy 'claude --tools "Read,Write,Bash,Glob,Grep,Task"' Enter
 ```
 
 Handle the first-time-directory trust prompt exactly as documented in
