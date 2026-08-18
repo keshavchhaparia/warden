@@ -15,7 +15,8 @@
     "agents",
     "SKILL.md",
     "README.md",
-    "ISSUES.md"
+    "ISSUES.md",
+    "setup.sh"
   ],
   "engines": {
     "node": ">=18"

@@ -45,6 +45,31 @@ This repo exists for the same reason [vellum-review](https://github.com/keshavch
 does: keep an agent-facing tool's actual logic in one versioned place instead
 of letting it drift into an inline improvisation every time the skill runs.
 
+## Setup
+
+```sh
+git clone https://github.com/keshavchhaparia/warden.git
+cd warden
+./setup.sh
+```
+
+That's the whole install. It symlinks `SKILL.md` and every `agents/*.md`
+into your Claude Code config (`~/.claude` by default, or `$CLAUDE_CONFIG_DIR`
+if you've set that), links `warden-dashboard` onto `PATH` via `npm link` if
+`npm` is available, and checks for `tmux`/`claude` on `PATH` (both required —
+see "Requirements" below). **Idempotent** — re-run it any time after
+`git pull` to pick up changes; it refuses to overwrite anything at those
+paths that isn't already one of its own symlinks, so it won't clobber an
+unrelated file that happens to share a name. Start a new Claude Code
+session afterward to pick up the skill.
+
+**Requirements**: `tmux`, and the `claude` CLI on `PATH` (every specialist
+and Deputy is a real, separate `claude` process in its own tmux window —
+this isn't optional infrastructure, it's the whole mechanism). `npm` is
+optional — without it, the skill still works, just calling
+`node <repo>/bin/warden-dashboard.js` directly instead of the linked
+`warden-dashboard` shorthand (`SKILL.md` already documents the fallback).
+
 ## What's here
 
 - **`SKILL.md`** — the canonical skill definition. `~/.claude/skills/warden/SKILL.md`
