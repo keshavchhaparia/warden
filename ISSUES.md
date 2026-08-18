@@ -26,6 +26,9 @@ real capture from that moment; everything else refers to the current name.
 | 11 | [Deputy had no way to actually invoke Otto — improvised a live tmux window instead](#11-deputy-had-no-way-to-actually-invoke-otto--improvised-a-live-tmux-window-instead) | Fixed (in `SKILL.md` + `agents/deputy.md`) |
 | 12 | [The live token badge is transient — vanishes once a window goes idle](#12-the-live-token-badge-is-transient--vanishes-once-a-window-goes-idle-the-real-source-of-truth-is-on-disk) | Open (dashboard still reads the transient line; real numbers require the JSONL fix below) |
 | 13 | [Fixed-interval polling replaced with an event-driven watcher](#13-fixed-interval-polling-replaced-with-an-event-driven-watcher) | Fixed (`bin/watch-windows.sh` + `SKILL.md` + `agents/deputy.md`) |
+| 14 | [Turn-end backstop verified: the watcher can't false-stall on a long thinking phase](#14-turn-end-backstop-verified-the-watcher-cant-false-stall-on-a-long-thinking-phase) | Verified (no code change needed) |
+| 15 | [Restart reconciliation: warden-overview.json moved out of the session-specific scratchpad](#15-restart-reconciliation-warden-overviewjson-moved-out-of-the-session-specific-scratchpad) | Fixed + partially validated (negative cases confirmed live; true-positive resume path and dashboard-URL-survives-restart still open) |
+| 16 | [Large load-buffer/paste-buffer content displays as fragmented before submit](#16-large-load-bufferpaste-buffer-content-displays-as-fragmented-before-submit--confirmed-cosmetic-not-a-content-loss-bug) | Checked, confirmed cosmetic only — no fix needed |
 
 ---
 
@@ -361,10 +364,10 @@ shape is right. Three ideas worth stealing, none built yet:
 1. **Event-driven polling instead of sleep-and-poll.** ~~Their supervisor
    "sleeps between state changes, wakes only when intervention is needed,"
    explicitly zero-token while idle.~~ **Done — see issue #13.**
-2. **A "turn-end" backstop.** A specific check for "is this window's model
-   still actively generating" vs. genuinely idle, separate from marker
-   detection — a defense against the exact false-stall/false-done class of
-   bug this project has hit repeatedly (issue #1).
+2. **A "turn-end" backstop.** ~~A specific check for "is this window's
+   model still actively generating" vs. genuinely idle, separate from
+   marker detection.~~ **Done, as a free side effect of issue #13's
+   redesign — see issue #14.**
 3. **Restart reconciliation.** Their sessions are explicitly restart-proof:
    kill the supervisor at any point, the next one reconciles from disk
    state and continues. `warden-overview.json` is a step toward this but
@@ -484,3 +487,155 @@ sleep loop (the two-window test was a scratch simulation, not a real
 council/build run) — do that before trusting the mechanism under real
 multi-hour specialist workloads, and confirm the token savings actually
 materialize the way issue #12's numbers predict.
+
+## 14. Turn-end backstop verified: the watcher can't false-stall on a long thinking phase
+
+Firstmate's second idea was a dedicated check for "is this window's model
+still actively generating" vs. genuinely idle, as a defense against the
+exact false-stall/false-done class of bug issue #1 documents. Turns out
+issue #13's redesign already provides this for free — worth verifying
+rather than assuming, so: set `/effort max`, gave a real Claude Code window
+a deliberately open-ended hard problem ("prove or disprove infinitely many
+twin primes, in extraordinary detail, considering multiple strategies")
+with instructions not to use tools and not to rush, and watched it with
+`warden-watch` using an artificially aggressive 20-second stall threshold
+(far tighter than the `240` used elsewhere) specifically to try to trigger
+a false positive.
+
+Sampled the pane by hand first: `tmux capture-pane` hash changed on every
+single 5-second sample throughout the thinking phase, and the visible pane
+text explained why — Claude Code renders a literal elapsed-seconds counter
+directly into the status line during generation (`✢ Propagating… (56s ·
+almost done thinking with max effort)`), which by construction changes
+every second regardless of how long the model takes. Then armed the actual
+watcher for the rest of the run: it correctly rode out several more
+minutes of continuous thinking with **zero** false `STALL` events, and
+fired exactly once, on the real `DONE:` marker, the moment it appeared.
+
+No code change was needed — the stall detector's "has the rendered pane
+actually stopped changing" check *is* a turn-end backstop, since Claude
+Code's own status-line timer guarantees the pane never goes truly static
+while a turn is genuinely in progress. A `STALL` event under the current
+design means what it's supposed to mean: the process has produced zero
+visible output of any kind (not even a ticking counter) for the full
+threshold — a real crash or hang, not a slow-but-working turn.
+
+## 15. Restart reconciliation: warden-overview.json moved out of the session-specific scratchpad
+
+Firstmate's third idea: kill the supervisor at any point, a fresh one
+reconciles from disk state and resumes. Investigated before writing any
+reconciliation logic, because the obvious approach turned out not to be
+physically possible as originally built.
+
+**The blocker**: `warden-overview.json` (the one file a fresh Warden would
+need to read to rediscover in-flight tasks) lived at
+`<scratchpad>/warden-overview.json` — and `<scratchpad>` is this
+environment's per-*session* temp directory, not a per-*user* one. A
+genuinely new Claude Code session (a different session ID — the exact
+scenario "restart reconciliation" is for) gets an entirely different
+scratchpad path with no way to even know the old one existed, let alone
+read a file inside it. The same problem applies to the dashboard: the
+published `Artifact`'s stable identity is tied to the `file_path` you
+publish from (or an explicit `url` you pass back in), not to session
+state — so a fresh session regenerating the HTML into its own new
+scratchpad and publishing it would silently create a **second**,
+different-URL dashboard rather than updating the one the user already has
+open, even if reconciliation itself worked perfectly.
+
+**The fix**: moved the state file to `<wardenState>`
+(`$CLAUDE_CONFIG_DIR/warden/overview.json`, defaulting to
+`~/.claude/warden/overview.json`) — a fixed, per-user location untouched
+by session boundaries, the same way `~/.claude/agents/` and
+`~/.claude/skills/` already are. Added a top-level `dashboardUrl` field to
+the file, set once on the very first publish; every publish after that
+(including one from a completely different session) passes that stored
+`url` back to the `Artifact` tool instead of just reusing a `file_path`,
+so the dashboard identity survives a restart the same way the task list
+does. The rendered `.html` itself can stay session-scratchpad-generated —
+only its *identity* (the URL) needed to persist, not the file that
+produces it.
+
+`SKILL.md` gained a new Step 1 ("Reconcile with any tasks already in
+flight") that runs before anything else on every fresh Warden invocation:
+read `<wardenState>`, and for each entry check `tmux has-session` against
+the deterministic session names (`deputy-<slug>`, `<slug>` — no extra data
+needed, the naming convention alone reconstructs both) to tell "still
+genuinely running" from "died mid-task, this is a real loss" from
+"already finished." Every later step's numbering shifted by one to make
+room for it.
+
+**Validated live, with a real finding that changed the instructions.**
+Spun up a genuinely separate `claude` process (its own tmux window, zero
+shared context with the conversation that wrote this feature) and pointed
+it at three fabricated `<wardenState>` entries plus real tmux state built
+to match, re-running the check fresh three times as the underlying tmux
+state changed between runs:
+
+- **Session exists, process dead** (`deputy-alpha` present but sitting at
+  a bare idle shell prompt) → correctly called dead, not resumable.
+- **Session absent entirely** (`beta`) → correctly called dead.
+- **Session exists, freshly launched, zero scrollback** → correctly called
+  effectively dead, explicitly noting the tmux-alive check alone would
+  have said otherwise.
+- **Session exists with genuine multi-turn content, but unrelated to the
+  task** (an ad-hoc README-summary exchange sitting in the `deputy-alpha`
+  slot, no deputy.md/task context anywhere in it) → correctly identified
+  as *not* the task running, distinguishing "this slot has some activity"
+  from "this slot is running Deputy work for this specific task" — a
+  sharper distinction than the original instructions asked for.
+- **`stage: "done"` entry** (`gamma`) → correctly called already-finished,
+  nothing to do.
+
+That fourth case is the real finding: the original instructions said
+"check `tmux has-session`," and the process being tested *itself* went
+further, unprompted, inspecting actual pane content and even
+`history_size` before trusting a session as "running." That's better
+judgment than what was written, so the written instructions were tightened
+to match it — see the `SKILL.md` Step 1 text now explicit about
+`has-session` being necessary but not sufficient, and to check for
+content that's actually on-task, not just present.
+
+**Not exercised**: the true positive path (a session that's both alive
+*and* genuinely running real, on-task Deputy content, correctly resumed
+end-to-end) and the dashboard URL surviving an actual restart. Constructing
+the true-positive case led into investigating a paste-fragmentation
+question instead (see issue #16 — checked and confirmed harmless), which
+used up this session's remaining budget for this line of testing. The four
+negative cases above (the harder, more error-prone side of this check to
+get right) were judged sufficient signal to ship the reconciliation logic
+on; the true-positive path and the restart-survives-the-dashboard-URL
+check both stay open for a future session.
+
+## 16. Large `load-buffer`/`paste-buffer` content displays as fragmented before submit — confirmed cosmetic, not a content-loss bug
+
+Found while trying to construct issue #15's true-positive test case:
+pasting `agents/deputy.md`'s full body (450 lines, ~24KB — the exact
+content `SKILL.md` Step 5 pastes into every real Deputy on every real
+launch) via `tmux load-buffer` + `paste-buffer` displayed in the target
+pane's input box as **two dozen separate `[Pasted text #N +M lines]`
+fragments** instead of one coherent block, before submission. Alarming
+enough on its own that it was worth a dedicated, controlled check rather
+than assuming: pasted the same content into a **genuinely freshly-launched
+`claude` process with empty history** — exactly how a real Deputy is
+spawned, not the already-open session the fragmentation was first noticed
+in — and submitted it for real.
+
+**Verdict: cosmetic only.** On submit, the input box's fragmented display
+resolved into the complete, correctly-ordered text — confirmed by the
+process's own response quoting the literal last lines of `deputy.md`'s
+persona body (its "A known rough edge" closing section), immediately
+followed by the appended task-context block, exactly as constructed. It
+then correctly executed Step 0 (the git-repo check), correctly detected
+the test directory had no git repo, and correctly escalated with a real
+`QUESTION-FOR-WARDEN:` — the exact marker and exact circumstance its
+persona specifies for that failure. No content was lost or reordered;
+`tmux paste-buffer`'s multi-fragment *display* during composition doesn't
+reflect what the model actually receives once the message is sent.
+
+**Not fully closed**: the display fragmentation itself is still
+unexplained (why `paste-buffer` splits large content into many bracketed-
+paste events in Claude Code's input box), and the theoretical risk it
+raises — an accidental `Enter` landing mid-paste, submitting only a
+fragment — hasn't been tested. Low priority given the submit-path result
+above, but worth a quick look if a future run ever shows a Deputy acting
+on a suspiciously partial prompt.

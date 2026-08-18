@@ -159,7 +159,7 @@ Two real end-to-end runs against a throwaway scratch app, not simulated:
 
 ## Status-page delivery model
 
-The dashboard is a **snapshot, re-published on every poll tick**, not a
+The dashboard is a **snapshot, re-published on every real event**, not a
 live-push page — this workspace's Artifact runtime only grants `downloads`
 and `mcp` capabilities, no generic live-poll/shared-state one, so a page that
 updates itself by fetching fresh data isn't available here. The page
@@ -168,3 +168,16 @@ was most recently published. A genuinely live version (a local daemon
 serving the page directly, `vellum-review`-style, possibly with the
 council's questions answered in-browser instead of through the chat) is a
 plausible v2 if this proves out — not built yet.
+
+## State persists across restarts, not just across polls
+
+The task list and the dashboard's own URL both live at `<wardenState>` —
+`$CLAUDE_CONFIG_DIR/warden/overview.json`, defaulting to
+`~/.claude/warden/overview.json` — a fixed, per-user location, deliberately
+not inside any session's scratchpad. This is what lets a brand-new Warden
+conversation, with zero memory of a previous one, rediscover tasks that are
+still running (real, independent `tmux`/`claude` processes don't stop just
+because the conversation that spawned them did), tell those apart from
+tasks that died mid-run, and keep publishing to the *same* dashboard URL
+rather than quietly starting a second one. See `SKILL.md` Step 1 and
+`ISSUES.md` #15 for the mechanism and what's been validated live so far.

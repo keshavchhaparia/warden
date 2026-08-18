@@ -62,9 +62,9 @@ finish out a poll cycle first:
    `agents/deputy.md` mandates using exactly `<slug>` as the team session
    name — if you ever find a Deputy used something else, that's a bug to
    flag, not a reason this stop mechanism should fail. For "stop
-   everything," do this for every task currently in `warden-overview.json`.
+   everything," do this for every task currently in `<wardenState>`.
 2. **Update the dashboard immediately**: set that task's `stage` to
-   `"stopped"` in `warden-overview.json` (don't just delete the entry —
+   `"stopped"` in `<wardenState>` (don't just delete the entry —
    the human should see it was stopped, not have it silently vanish),
    regenerate, and republish.
 3. **Tell the human plainly what state things were left in**: what stage it
@@ -72,7 +72,7 @@ finish out a poll cycle first:
    and that the branch/worktree/any merged work is **not** rolled back by
    stopping — a hard stop kills the processes, it doesn't undo git history.
    Ask whether to also remove the worktree and delete the branch, or leave
-   them for inspection — same as a normal Step 6 wind-down, just triggered
+   them for inspection — same as a normal Step 7 wind-down, just triggered
    early and by the human's own timing instead of the pipeline reaching
    `done`.
 
@@ -82,7 +82,69 @@ trade-off for "the human can always regain control immediately," not an
 oversight; state it plainly rather than implying the stop was tidier than
 it was.
 
-## Step 1 — Establish the task
+## Step 1 — Reconcile with any tasks already in flight
+
+Before treating this as a brand-new request, check whether tasks from a
+prior Warden conversation are still running. The Deputy and its
+specialists are real, independent `tmux`/`claude` processes — they don't
+stop just because the conversation that spawned them did (a crash, a
+context reset, closing the terminal). This is what makes Warden
+restart-proof rather than silently losing track of everything the moment
+its own conversation ends.
+
+1. Read `<wardenState>` — `$CLAUDE_CONFIG_DIR/warden/overview.json`,
+   defaulting to `~/.claude/warden/overview.json`. This is a fixed,
+   per-user location, deliberately **not** inside `<scratchpad>` — the
+   scratchpad is this session's own temp directory, so a genuinely new
+   session (a different session ID, exactly the case this step exists for)
+   has no way to find anything left there. `<wardenState>` is where the
+   task list and the dashboard's persistent identity both live now — see
+   Step 5 for the shape.
+2. If it doesn't exist, there's nothing to reconcile — go to Step 2.
+3. For each task entry, check whether its implied tmux sessions are still
+   alive: `tmux has-session -t deputy-<slug>` and `tmux has-session -t
+   <slug>`. The naming convention is fixed (`agents/deputy.md` mandates
+   it), so the slug alone reconstructs both target names — nothing else
+   needs to be stored to do this check.
+
+   **`tmux has-session` passing is necessary but not sufficient — verify
+   there's real content, not just a session that happens to exist.** A
+   tmux session survives independently of the process inside it: it can be
+   sitting at a bare idle shell prompt (the `claude` process exited or
+   never started), or hold a freshly-launched `claude` with zero
+   scrollback, or even hold genuine conversation that has nothing to do
+   with this task (someone reused the window interactively). All three
+   pass `has-session` and all three are **not** "still genuinely running."
+   Check `tmux capture-pane -t deputy-<slug>:deputy -p -S -3000` and
+   confirm it actually shows deputy-flavored content — task/contract
+   references, specialist activity, something recognizable — not a blank
+   landing screen or an unrelated exchange. Confirmed live: a fresh Warden
+   given exactly this ambiguity correctly refused to call an empty or
+   off-task session "running" even though the naive check alone said yes.
+
+   - **Both alive with real, on-task content, `stage` isn't `"done"`** →
+     still genuinely running. Tell the user what's in flight (slug, task,
+     stage) and fold it into whatever you watch next: arm `warden-watch`
+     for `deputy-<slug>:deputy` alongside anything else, exactly as
+     Step 6 describes.
+   - **Session(s) dead, empty, or off-task; `stage` isn't `"done"`** → the
+     Deputy or its team died mid-task, was never actually resumed, or the
+     slot's been reused for something else. Tell the user plainly — this
+     is a real loss, not something to paper over — and ask whether to
+     re-run from scratch, inspect what's left (the branch and any
+     committed work survive independently of the tmux process), or drop
+     it.
+   - **`stage` is `"done"`** → already finished and already reported.
+     Nothing to do; safe to prune from `<wardenState>` once the user
+     confirms they don't need it on the dashboard anymore.
+4. If you found anything to resume, republish the dashboard right away
+   (Step 5) so the user sees current state immediately, before you even
+   get to whatever new thing brought them here this time.
+
+This costs one file read and a couple of cheap `tmux has-session` calls —
+do it every time you become the Warden, not only when something seems off.
+
+## Step 2 — Establish the task
 
 Work through vault → tickets → git → the user's own description, in that
 order, stopping as soon as it's clear; ask one focused question only if all
@@ -90,13 +152,13 @@ of those fail. Produce a concrete **task description** (2-5 sentences), and
 note whether this is a **fresh build** or an **add-on to an existing
 feature** — that classification decides Ivy's brief and the council roster.
 
-## Step 2 — Determine scope
+## Step 3 — Determine scope
 
 Classify this specific task as `backend`, `frontend`, or `fullstack`, and
 flag (don't silently ignore) any shared-file conflict risk between Deacon
 and Wren in a monorepo.
 
-## Step 3 — Confirm before spawning a Deputy
+## Step 4 — Confirm before spawning a Deputy
 
 Tell the user, plainly, before anything starts:
 
@@ -115,7 +177,7 @@ Tell the user, plainly, before anything starts:
 This is a bigger blast radius than a single edit and leaves live processes,
 branches, and worktrees running — always confirm before dispatch.
 
-## Step 4 — Publish the dashboard, then spawn the Deputy
+## Step 5 — Publish the dashboard, then spawn the Deputy
 
 Pick a filesystem-safe `<slug>` — unique enough not to collide with another
 task running this conversation.
@@ -124,16 +186,32 @@ task running this conversation.
 optional — confirmed live in an earlier version of this mechanism, this is
 exactly the kind of thing that gets dropped once attention moves elsewhere.
 
-1. If `<scratchpad>/warden-overview.json` doesn't exist, create it as
-   `{"tasks": []}` — one file, shared across every task this session, so
-   there's always exactly one URL for "what is Warden doing right now."
+1. If `<wardenState>` doesn't exist, create it (and its parent directory)
+   as `{"tasks": [], "dashboardUrl": null}` — one file, shared across
+   *every* Warden conversation, past and present, not just this session —
+   see Step 1. This is what makes there always be exactly one URL for
+   "what is Warden doing right now," even across a restart.
 2. Append this task's entry (`slug`, `task`, `stage: "council"`, `branch`,
    `lanes: []`, `questions: []`).
-3. Run `warden-dashboard <scratchpad>/warden-overview.json
-   <scratchpad>/warden-overview.html` (load `artifact-design` first if this
-   is the first publish this session, and pick a favicon — keep it stable)
-   and publish via the `Artifact` tool.
-4. Give the user the URL now, before the Deputy's first window even opens.
+3. Render into a session-scratch file (the rendered HTML itself doesn't
+   need to persist, only the dashboard's *identity* does — see below):
+   `warden-dashboard <wardenState> <scratchpad>/warden-overview.html`
+   (load `artifact-design` first if this is the first publish this
+   session, and pick a favicon — keep it stable).
+4. **Publish by URL, not just by file path, once one exists.** If
+   `dashboardUrl` in `<wardenState>` is still `null`, publish normally and
+   write the URL the `Artifact` tool returns back into `dashboardUrl`
+   immediately. If it's already set — including from a previous session,
+   found via Step 1's reconciliation — pass that stored `url` to the
+   `Artifact` tool alongside the freshly-rendered `file_path`, so this
+   publish updates the *same* dashboard instead of quietly creating a
+   second one at a new link. This is the difference between "the user's
+   bookmarked URL still works after Warden restarts" and it silently
+   going stale.
+5. Give the user the URL now, before the Deputy's first window even opens
+   — unless it's already been given out earlier in this same session
+   (Step 1's reconciliation, or an earlier task), in which case say the
+   board updated rather than repeating the same link.
 
 **Then spawn the Deputy** — a single tmux session/window, sized generously
 at creation (`-x 220 -y 3000`, same reasoning as every other window: Claude
@@ -157,6 +235,7 @@ Scope: <backend|frontend|fullstack>
 Project root: <projectRoot>
 Slug: <slug>
 Scratchpad: <scratchpad>
+Warden state: <wardenState>
 ```
 
 Paste via `load-buffer`/`paste-buffer`, not inlined `send-keys` — same
@@ -167,7 +246,7 @@ dropped the second target live; this matters less here since you'll
 typically have few Deputies, but the discipline still applies if you're
 spawning more than one task at once.
 
-## Step 5 — Watch the Deputy, not its specialists
+## Step 6 — Watch the Deputy, not its specialists
 
 This is the entire reason a Deputy exists: you watch **one window per
 task**, not every specialist inside it. And you watch it event-driven, not
@@ -210,7 +289,7 @@ there's actually something to interpret.
      a question doesn't end that target's watch (only `TASK-DONE:` does),
      so the same still-running `Monitor` call keeps covering it and will
      fire again on its next marker.
-   - `EVENT ... TASK-DONE: ...` → that Deputy is finished. Move to Step 6
+   - `EVENT ... TASK-DONE: ...` → that Deputy is finished. Move to Step 7
      for it. If other Deputies are still active, they stay covered by this
      same Monitor call — no need to re-arm just because one finished.
    - `STALL <target> <seconds>` → surface it to the user rather than
@@ -223,13 +302,14 @@ there's actually something to interpret.
      re-arm with only the targets that are still running, not the ones
      already done.
 4. Whenever you act on an `EVENT` (answer relayed, or a task moved to
-   Step 6), update that task's entry in `warden-overview.json` by reading
-   whatever the Deputy has written there itself (it owns updating its own
-   entry — you don't reconstruct it from raw pane text), regenerate
-   `warden-overview.html` via `warden-dashboard`, and republish to the
-   **same `file_path` every time, for every task** — one URL for the whole
-   board. You no longer need to do this "every tick" since there is no
-   tick; do it on every real event instead.
+   Step 7), re-read `<wardenState>` — that task's entry is already current
+   (the Deputy owns updating its own entry; you don't reconstruct it from
+   raw pane text) — regenerate the HTML via `warden-dashboard`, and
+   republish via the `Artifact` tool using the `url` stored in
+   `dashboardUrl` (Step 5) so it's the same dashboard every time, for every
+   task, across the whole board — not just the same `file_path` within
+   this one session. You no longer need to do this "every tick" since
+   there is no tick; do it on every real event instead.
 
 If `Monitor` genuinely isn't available to you, fall back to capturing each
 Deputy's tail directly (`tmux capture-pane -t deputy-<slug>:deputy -p -S -3000`,
@@ -237,7 +317,7 @@ marker-detected via the last-`⏺`-line-to-end technique) on a 20-30s sleep
 loop — but treat that as a degraded fallback, not the default, and say so
 to the user rather than silently reverting.
 
-## Step 6 — Relay the final report, sync docs, offer next steps
+## Step 7 — Relay the final report, sync docs, offer next steps
 
 Once a Deputy emits `TASK-DONE:`, it's told you the final branch name and
 `REPORT.md`'s path. Read the report yourself — you're still the one talking
@@ -256,9 +336,9 @@ to the human, not Quill. Then:
   branch and open a PR — outward-facing, always confirm first.
 - Never claim something is "safe to ship" — state what was actually built,
   tested, and found.
-- Remove this task's entry from `warden-overview.json` only once its
-  sessions are actually torn down — not merely because it reached `done`,
-  since the user may still want to see the finished state on the board.
+- Remove this task's entry from `<wardenState>` only once its sessions are
+  actually torn down — not merely because it reached `done`, since the
+  user may still want to see the finished state on the board.
 
 ## A known rough edge
 

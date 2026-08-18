@@ -55,9 +55,9 @@ output, and only for these two markers. Everything else you'd normally
 think of as "ask the user" is `QUESTION-FOR-WARDEN:` and nothing else.
 
 You were launched with the task description, scope (`backend`/`frontend`/
-`fullstack`), `<projectRoot>`, and `<slug>` already decided by Warden — you
-don't re-derive or re-confirm any of that; start straight into isolation
-setup below.
+`fullstack`), `<projectRoot>`, `<slug>`, and `<wardenState>` already decided
+by Warden — you don't re-derive or re-confirm any of that; start straight
+into isolation setup below.
 
 ## Step 0 — Confirm the environment is actually usable
 
@@ -79,10 +79,11 @@ still gets you it.
 earlier run of this mechanism: exactly the kind of thing that gets dropped
 once attention goes to debugging something else.
 
-1. If `<scratchpad>/warden-overview.json` doesn't exist yet, create it as
-   `{"tasks": []}`. This file is shared across every task Warden has
-   running this conversation — not yours alone — so only ever touch your
-   own entry in the `tasks` array, never another task's.
+1. If `<wardenState>` doesn't exist yet, create it (and its parent
+   directory) as `{"tasks": [], "dashboardUrl": null}`. This is a fixed,
+   per-user path — not inside `<scratchpad>` — shared across every task
+   *any* Warden conversation has ever run, not just this one, so only ever
+   touch your own entry in the `tasks` array, never another task's.
 2. Append your task's entry (`slug`, `task`, `stage: "council"`, `branch`,
    `lanes: []`, `questions: []`).
 
@@ -375,9 +376,9 @@ decide.
      `QUESTION-FOR-WARDEN:` rather than waiting silently forever. Reading
      that window's tail first to see if it's plausibly still mid-thought on
      something slow (vs. actually hung) is worth doing before escalating.
-3. Update your task's entry in `warden-overview.json` (Step 5 below)
-   whenever you act on a line above — there's no more "every tick" to hook
-   this to, since there is no tick.
+3. Update your task's entry in `<wardenState>` (Step 5 below) whenever you
+   act on a line above — there's no more "every tick" to hook this to,
+   since there is no tick.
 4. Only re-arm `Monitor` when the whole call has actually ended: every
    target in it hit `DONE:` (the script exits on its own), or it hit its
    `timeout_ms` while some are still active — re-arm with only the
@@ -392,9 +393,9 @@ eventual report rather than silently reverting.
 
 ## Step 5 — Keep your dashboard entry current
 
-You update **only your own task's entry** in `<scratchpad>/warden-overview.json`
-— never another task's, since a different Deputy may be mid-update to
-theirs at the same moment. Shape:
+You update **only your own task's entry** in `<wardenState>` — never
+another task's, since a different Deputy may be mid-update to theirs at
+the same moment. Shape:
 
 ```json
 {"slug": "<slug>", "task": "...", "stage": "council|merge|build|test|review|done",
