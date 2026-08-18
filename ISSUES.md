@@ -347,3 +347,31 @@ it's launched with can do that thing — this is now the second time
 (alongside issue #4/#9's tool-enforcement fixes) that a documented
 capability turned out to be unreachable given how the window was actually
 launched.
+
+## Ideas borrowed from comparable prior art (not yet built)
+
+Found `github.com/kunchenguid/firstmate` — an independently-built system with
+nearly the same architecture (single point of contact, isolated worktree
+crew, tmux visibility). Convergent design is itself a decent signal the
+shape is right. Three ideas worth stealing, none built yet:
+
+1. **Event-driven polling instead of sleep-and-poll.** Their supervisor
+   "sleeps between state changes, wakes only when intervention is needed,"
+   explicitly zero-token while idle. Warden/Deputy currently capture every
+   active pane and re-check markers on a fixed cadence (every 15-30s)
+   regardless of whether anything changed — real, avoidable token cost on
+   every idle tick. Worth investigating whether a genuine blocking wait
+   (on a tmux event, or a file-change signal a window writes on producing
+   new output) is achievable instead of fixed-interval polling.
+2. **A "turn-end" backstop.** A specific check for "is this window's model
+   still actively generating" vs. genuinely idle, separate from marker
+   detection — a defense against the exact false-stall/false-done class of
+   bug this project has hit repeatedly (issue #1).
+3. **Restart reconciliation.** Their sessions are explicitly restart-proof:
+   kill the supervisor at any point, the next one reconciles from disk
+   state and continues. `warden-overview.json` is a step toward this but
+   has never actually been tested — does a *fresh* Warden conversation,
+   with zero memory of this one, correctly rediscover in-flight Deputies
+   from the file and resume polling them? Untested; likely doesn't fully
+   work today (Warden holds tmux session names/context that isn't
+   currently persisted anywhere the file captures).
