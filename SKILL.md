@@ -292,10 +292,30 @@ there's actually something to interpret.
    - `EVENT ... TASK-DONE: ...` → that Deputy is finished. Move to Step 7
      for it. If other Deputies are still active, they stay covered by this
      same Monitor call — no need to re-arm just because one finished.
-   - `STALL <target> <seconds>` → surface it to the user rather than
-     waiting silently forever; don't treat it as fatal on its own; the
-     window may just be mid-thought on something slow. The same call keeps
-     running afterward — a stall doesn't end the watch either.
+   - `STALL <target> <seconds>` → don't escalate to the user immediately —
+     a Deputy is a persona prompt like any other, and the same failure
+     issue #2 documents for specialists (finishing real work but narrating
+     the conclusion in prose instead of the literal marker) can happen to
+     it too. Invoke the `overseer` agent (Otto) with the contract, task,
+     and an explicit note that this is a stall check, not a `QUESTION:`.
+     **Strip the timing-footer line before handing him the tail** —
+     confirmed live: a line like `✻ Cooked for 11s` (Claude Code's
+     after-the-fact turn-timing summary) reliably makes Otto misread an
+     actually-finished window as still working, even when told explicitly
+     it's a confirmed stall. It's rarely the *last* line in a real capture
+     (the prompt box and mode-status bar below it always are), so match it
+     wherever it appears:
+     ```bash
+     tmux capture-pane -t <target> -p -S -3000 | grep -v '^$' \
+       | grep -v -E '^[✻✳✶✢·] .+ for [0-9]+s'
+     ```
+     Parse his ```otto-verdict``` block: `missing_marker` → send his
+     `answer` back into the Deputy's window (same as relaying an answer
+     above) and keep watching, no escalation; `needs_human` → **now**
+     surface it to
+     the user, with Otto's read on what actually looks stuck, not just
+     "no marker." The same call keeps running afterward — a stall doesn't
+     end the watch either.
    - Only re-arm `Monitor` when the whole call has actually ended: either
      every target hit `TASK-DONE:` (the script exits 0 on its own) or it
      hit its `timeout_ms` while tasks are still active — and when you do,

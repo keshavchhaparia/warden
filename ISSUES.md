@@ -14,7 +14,7 @@ real capture from that moment; everything else refers to the current name.
 | # | Issue | Status |
 |---|---|---|
 | 1 | [Marker detection: three successive bugs](#1-marker-detection-three-successive-bugs-in-one-mechanism) | Fixed (in `SKILL.md`) |
-| 2 | [Some personas don't reliably emit the literal marker at all](#2-some-personas-dont-reliably-emit-the-literal-marker-at-all) | **Open** |
+| 2 | [Some personas don't reliably emit the literal marker at all](#2-some-personas-dont-reliably-emit-the-literal-marker-at-all) | Fixed and validated live (`agents/overseer.md` + `SKILL.md` + `agents/deputy.md`) |
 | 3 | [`tmux capture-pane` sees only the visible screen, never real scrollback](#3-tmux-capture-pane-sees-only-the-visible-screen-never-real-scrollback) | Fixed (in `SKILL.md`) |
 | 4 | [Persona `tools:`/`model:` restrictions were prose-only, not enforced](#4-persona-tools-model-restrictions-were-prose-only-not-enforced) | Fixed (in `SKILL.md`) |
 | 5 | [Git ref collision: task branch vs. nested implementer branch](#5-git-ref-collision-task-branch-vs-nested-implementer-branch) | Fixed (in `SKILL.md`) |
@@ -24,7 +24,7 @@ real capture from that moment; everything else refers to the current name.
 | 9 | [An implementer crossing into the other side's owned file causes a real merge conflict](#9-an-implementer-crossing-into-the-other-sides-owned-file-causes-a-real-merge-conflict) | Fixed (in `SKILL.md` + both implementer personas) |
 | 10 | [A Deputy did the implementation itself instead of delegating](#10-a-deputy-did-the-implementation-itself-instead-of-delegating) | Fixed (in `agents/deputy.md`), re-validation pending |
 | 11 | [Deputy had no way to actually invoke Otto — improvised a live tmux window instead](#11-deputy-had-no-way-to-actually-invoke-otto--improvised-a-live-tmux-window-instead) | Fixed (in `SKILL.md` + `agents/deputy.md`) |
-| 12 | [The live token badge is transient — vanishes once a window goes idle](#12-the-live-token-badge-is-transient--vanishes-once-a-window-goes-idle-the-real-source-of-truth-is-on-disk) | Open (dashboard still reads the transient line; real numbers require the JSONL fix below) |
+| 12 | [The live token badge is transient — vanishes once a window goes idle](#12-the-live-token-badge-is-transient--vanishes-once-a-window-goes-idle-the-real-source-of-truth-is-on-disk) | Fixed and validated live (`bin/session-tokens.js` + `agents/deputy.md`) |
 | 13 | [Fixed-interval polling replaced with an event-driven watcher](#13-fixed-interval-polling-replaced-with-an-event-driven-watcher) | Fixed (`bin/watch-windows.sh` + `SKILL.md` + `agents/deputy.md`) |
 | 14 | [Turn-end backstop verified: the watcher can't false-stall on a long thinking phase](#14-turn-end-backstop-verified-the-watcher-cant-false-stall-on-a-long-thinking-phase) | Verified (no code change needed) |
 | 15 | [Restart reconciliation: warden-overview.json moved out of the session-specific scratchpad](#15-restart-reconciliation-warden-overviewjson-moved-out-of-the-session-specific-scratchpad) | Fixed + partially validated (negative cases confirmed live; true-positive resume path and dashboard-URL-survives-restart still open) |
@@ -94,16 +94,54 @@ DONE:") reliably fixed it within one exchange every time it was tried, but
 that's a manual recovery step, not something the pipeline does on its own
 yet.
 
-**Not yet fixed.** Options worth trying, in rough order of effort: (a) have
-Otto (or the orchestrator) treat "no more tool calls + a concluding-sounding
-sentence" as an implicit done-signal for any window that's gone quiet,
-rather than waiting on the literal string forever; (b) send the automatic
-one-line correction ("your next message must start with exactly `DONE:`")
-the first time a window looks finished but hasn't emitted the marker, before
-escalating to a human-authored one; (c) move the marker instruction into
-the persona files themselves rather than only the task-suffix prompt, on
-the theory that instructions embedded earlier/more prominently might be
-followed more reliably — untested, no evidence yet either way.
+**Fixed, using option (b) from the original list, made possible by issue
+#13's redesign.** A `STALL` from `bin/watch-windows.sh` already means the
+window's rendered output has been confirmed byte-identical for the full
+threshold — the model has genuinely stopped generating, so "did it forget
+the marker" is now a real, checkable question rather than a guess about
+whether it's still going. `overseer.md` gained a `missing_marker` verdict:
+on a stall (as opposed to a `QUESTION:` check), Otto reads the tail and
+either sends a one-line correction (`answer`) if the work reads as
+genuinely complete but un-marked, or escalates (`needs_human`) if it
+reads as actually stuck. `SKILL.md` Step 6 and `agents/deputy.md` Step 4
+now route every `STALL` through Otto this way instead of defaulting straight
+to escalation.
+
+**Validated live, with two real findings along the way, both now fixed:**
+
+1. **First attempt at the fix didn't actually reproduce the bug.** Told a
+   test window "don't use any marker" and it correctly concluded in prose
+   with no marker — but Otto (correctly) read that as `done`, not
+   `missing_marker`, since the task itself never asked for a marker in the
+   first place. The real issue #2 failure needs a window that *was* given
+   the standard protocol and still dropped it — redid the test with the
+   actual `PROTOCOL: ... DONE:` text present, which reproduced the real
+   failure (a genuinely complete answer, ending "That covers the summary
+   requested for this task." — no marker).
+2. **Otto misread the turn-timing footer as evidence of ongoing work.**
+   Given the real repro, Otto returned `working`, reasoning the trailing
+   `✻ Sautéed for 11s` line meant the window was "still mid-turn" — even
+   though the call explicitly told him this was a *confirmed* stall.
+   Strengthening the persona's prose to say "trust the stall signal, that
+   footer line is after-the-fact, not a live spinner" did **not** fix it —
+   re-tested, same wrong verdict, same reasoning. Fixed properly by not
+   showing him the line at all: `SKILL.md`/`agents/deputy.md` now strip it
+   from the tail mechanically before the call
+   (`grep -v -E '^[✻✳✶✢·] .+ for [0-9]+s'` — matched wherever it appears,
+   since it's rarely the actual last line once the prompt box and
+   mode-status bar below it are counted). Re-tested with the corrected,
+   stripped tail: Otto correctly judged the window done-but-unmarked and
+   produced a sensible one-line correction.
+
+**Confirmed end-to-end**: sent Otto's correction into the real stalled
+window; it then emitted a genuine `DONE:` line; `warden-watch` caught it
+and self-terminated. The full recovery loop — stall → Otto → correction →
+real marker → caught — works as designed. One cosmetic note: in this run
+Otto labeled his verdict `question_answered` rather than the new
+`missing_marker`, despite the persona defining both; harmless since both
+are handled identically by the caller (send `answer` back into the
+window), but worth another look if `missing_marker` needs to be
+distinguishable on the dashboard later.
 
 ## 3. `tmux capture-pane` sees only the visible screen, never real scrollback
 
@@ -401,18 +439,38 @@ own polling loop accounted for more consumption (196 turns, 28.7M of the
 evidence for issue-adjacent idea "event-driven polling instead of
 sleep-and-poll" (see the firstmate-inspired ideas section) — not a hunch.
 
-**Not yet fixed in the dashboard itself** — `lanes[].tokens` still reads
-from the transient pane line, so it silently reports nothing for any
-window that's gone idle since its last active turn was captured, rather
-than falling back to the real transcript file. The transcript-file
-approach requires mapping a window to its session file (workdir → encoded
-project directory → most-recently-modified `.jsonl` in it), which is
-straightforward for a single window per directory but ambiguous when
-several specialists share one worktree (as council windows do) — multiple
-session files land in the same project directory with no cheap way from
-outside to say which file belongs to which window without also correlating
-launch order/timestamps. Worth doing properly rather than guessing at the
-mapping.
+**Fixed.** The blocker was the mapping problem — several specialists often
+share one worktree directory (every council window; Quinn/Victor/Nora/
+Cipher all in the integration worktree during Test/Review), so several
+`.jsonl` files land in the same encoded project directory with nothing in
+the filenames to say which belongs to which window. Solved without
+needing launch-order/timestamp correlation: every persona file's body
+opens with a unique, literal self-identification line — `You are
+**Mara**, ...`, `You are **Quinn**, ...`, and so on — and that exact text
+is part of the prompt pasted into that window's very first turn, so it's
+already sitting in that window's transcript. Grepping each candidate
+`.jsonl` for a persona's fingerprint string identifies its session file
+unambiguously.
+
+Built `bin/session-tokens.js` (linked as `warden-tokens`): given a workdir
+and a fingerprint, it encodes the workdir the same way Claude Code does
+(`/` → `-`), finds the matching `.jsonl` in `~/.claude/projects/`, and
+sums the real `usage` object across every assistant turn. One more real
+finding along the way: Claude Code writes **one JSONL line per content
+block** in a turn (a thinking block, a text block, a tool_use block, ...),
+and every one of those lines carries the *same* usage snapshot for that
+whole API call — summing every assistant-type line naively
+triple-or-quadruple-counts. Fixed by deduplicating on `message.id` before
+summing; caught by inspecting a real transcript where 20 actual API calls
+appeared as 40 JSONL lines, not by reading the schema and assuming.
+
+**Validated live** against a real 6-file shared directory (the
+`status-endpoint-v3` integration worktree, holding Mara, Ivy, Victor,
+Cipher, Quinn, and Quill's sessions all in one place from earlier
+validation runs): all six fingerprints matched their correct, distinct
+file with zero ambiguity, and a nonexistent-persona fingerprint correctly
+returned no match rather than a false positive. `agents/deputy.md` Step 5
+now uses `warden-tokens` instead of reading the transient pane badge.
 
 ## 13. Fixed-interval polling replaced with an event-driven watcher
 

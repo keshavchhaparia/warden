@@ -67,9 +67,10 @@ session afterward to pick up the skill.
 and Deputy is a real, separate `claude` process in its own tmux window —
 this isn't optional infrastructure, it's the whole mechanism). `npm` is
 optional — without it, the skill still works, just calling
-`node <repo>/bin/warden-dashboard.js` and `bash <repo>/bin/watch-windows.sh`
-directly instead of the linked `warden-dashboard`/`warden-watch` shorthands
-(`SKILL.md` already documents both fallbacks).
+`node <repo>/bin/warden-dashboard.js`, `bash <repo>/bin/watch-windows.sh`,
+and `node <repo>/bin/session-tokens.js` directly instead of the linked
+`warden-dashboard`/`warden-watch`/`warden-tokens` shorthands (`SKILL.md`
+already documents all three fallbacks).
 
 ## What's here
 
@@ -96,6 +97,13 @@ directly instead of the linked `warden-dashboard`/`warden-watch` shorthands
   happens when there's actually something to interpret. Replaced a fixed
   20-30s sleep-and-poll loop that, measured live, cost more tokens than the
   task's six build specialists combined — see `ISSUES.md` #13.
+- **`bin/session-tokens.js`** (linked as `warden-tokens`) — real,
+  cumulative per-window token accounting from the actual session
+  transcript Claude Code writes to disk, not the transient `↓ N tokens`
+  status-line badge (which vanishes once a window goes idle). Identifies
+  the right transcript file even when several specialists share one
+  worktree directory by matching each persona's unique self-identification
+  line — see `ISSUES.md` #12.
 - **`ISSUES.md`** — concrete bugs found by actually running this pipeline
   end to end (not theoretical) — read before changing the marker/polling
   mechanics, several of these are non-obvious.

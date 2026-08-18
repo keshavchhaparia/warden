@@ -357,25 +357,49 @@ decide.
      plain facts, not judgment calls. Record them directly (consolidate
      `POSITION:`s per Step 2, or mark that window done) — **do not invoke
      Otto for these**, that's the exact waste this redesign removes.
-   - `EVENT <target> QUESTION: ...` — **this is where Otto earns his call.**
+   - `EVENT <target> QUESTION: ...` or `STALL <target> <seconds>` — **these
+     are where Otto earns his call**, and both go to him the same way.
      Invoke the `overseer` agent **via your `Task` tool** — a real subagent
      call, not a tmux window (Otto is deliberately stateless; spawning him
      as a live process instead defeats that and wastes a window on a
      lightweight, memoryless check). If `Task` doesn't appear to be
      available to you, that's a `QUESTION-FOR-WARDEN:`, not a reason to
      improvise a tmux-window workaround. Give him the contract, task
-     description, and that window's tail (`tmux capture-pane -t <target> -p
-     -S -500`). Parse his ```otto-verdict``` block: `question_answered` →
-     send his answer back into that window (`tmux send-keys`) — the watcher
-     keeps covering it, no re-arm needed. `needs_human` → **this is a
-     `QUESTION-FOR-WARDEN:`** — output it and wait for the answer pasted
-     back into *this* window, then relay it into the specialist's window
-     the same way.
-   - `STALL <target> <seconds>` → your own call, not Otto's — if a window
-     has gone genuinely quiet and isn't done, that's worth a
-     `QUESTION-FOR-WARDEN:` rather than waiting silently forever. Reading
-     that window's tail first to see if it's plausibly still mid-thought on
-     something slow (vs. actually hung) is worth doing before escalating.
+     description, and — for a `STALL` — say explicitly that this window
+     triggered a stall check, not a `QUESTION:` (his persona reads "no
+     marker yet" differently depending on which).
+
+     **For a `STALL`, strip the trailing timing-footer line before handing
+     Otto the tail** — confirmed live: a line like `✻ Cooked for 11s` or
+     `✻ Sautéed for 3s` (Claude Code's after-the-fact turn-timing summary,
+     printed once a turn has already ended) reliably makes Otto misread an
+     actually-finished window as still working, even when told explicitly
+     it's a confirmed stall — telling him not to trust that line didn't
+     survive contact with the line actually being there. Don't rely on
+     him discounting it; don't show it to him. This line is rarely the
+     *last* line in a real capture (the prompt box and mode-status bar
+     below it always are), so match it wherever it appears, not just at
+     the end:
+     ```bash
+     tmux capture-pane -t <target> -p -S -500 | grep -v '^$' \
+       | grep -v -E '^[✻✳✶✢·] .+ for [0-9]+s'
+     ```
+     For a `QUESTION:` call, capture normally (`-p -S -500`, no stripping)
+     — the footer line isn't misleading there since you're not asking him
+     to judge whether the window has stopped. Parse his
+     ```otto-verdict``` block:
+     - `question_answered` or `missing_marker` → send his `answer` back
+       into that window (`tmux send-keys`) — same handling either way. A
+       stall that turns out to be a persona that finished the real work but
+       narrated it in prose instead of the literal marker (confirmed live,
+       more than once, across more than one persona — see `ISSUES.md` #2)
+       gets a one-line correction instead of an escalation; the watcher
+       keeps covering it, no re-arm needed.
+     - `needs_human` → **this is a `QUESTION-FOR-WARDEN:`** — output it
+       (Otto's `humanQuestion`, whether it came from an actual question or
+       a stall he judged genuinely stuck) and wait for the answer pasted
+       back into *this* window, then relay it into the specialist's window
+       the same way.
 3. Update your task's entry in `<wardenState>` (Step 5 below) whenever you
    act on a line above — there's no more "every tick" to hook this to,
    since there is no tick.
@@ -402,18 +426,32 @@ the same moment. Shape:
  "branch": "warden/<slug>", "lanes": [{"id": "mara", "status": "...", "excerpt": "...", "tokens": 4200}], "questions": [...]}
 ```
 
-`lanes[].tokens` is a live token-consumption signal, not something to skip.
-Every specialist window's pane shows a `↓ N tokens` indicator on its status
-line. Marker detection is now the watcher script's job (Step 4) rather than
-something you read every tick yourself, so update this field whenever you
-touch the dashboard entry: a quick `tmux capture-pane -t <target> -p -S -5`
-on that window is cheap (no LLM cost, this is a local shell call) and gets
-you the current badge value. This is a snapshot of the *last captured
-turn*, not a precise cumulative session total (there is no cheap way to get
-that from a live interactive pane, and the badge itself vanishes once a
-window goes idle — see `ISSUES.md` #12 for the real, JSONL-based way to get
-exact totals after the fact) — don't imply more precision than it has, but
-it's a real, useful "is this window burning a lot right now" signal.
+`lanes[].tokens` is a real, cumulative token total, not a live "burning
+right now" gauge — and not the pane's `↓ N tokens` badge, which is part of
+Claude Code's "actively thinking" status line and **vanishes entirely**
+once a window goes idle (confirmed live — see `ISSUES.md` #12; a window
+that finished five minutes ago shows no trace it ever displayed a count).
+Use `warden-tokens` instead (`bin/session-tokens.js`, linked onto `PATH`
+the same way `warden-dashboard`/`warden-watch` are):
+
+```bash
+warden-tokens <that window's exact workdir> "You are **<PersonaName>**"
+```
+
+`<PersonaName>` is the persona's real name, capitalized, exactly as their
+own file opens ("You are **Quinn**, ..." → `"You are **Quinn**"`) — every
+specialist file's body starts with this, and it's part of the very first
+thing pasted into that window, so it's already sitting in that window's
+session transcript for `warden-tokens` to find. This works correctly even
+when several specialists share one worktree directory (the integration
+worktree, or any council window) — the fingerprint identifies the right
+session file even with five others sitting in the same directory,
+confirmed live against a real 6-file shared directory. Read the `total`
+field from its JSON output into `lanes[].tokens`. A `matched: null` result
+means the session hasn't written a transcript yet (too early — fine, just
+means nothing to report this update) or the workdir doesn't match exactly
+(check for a trailing-slash or symlink mismatch against what the window
+was actually launched with).
 
 You do not run `warden-dashboard` or the `Artifact` tool yourself — Warden
 owns publishing (see the top of this file). Just keep the file accurate;
