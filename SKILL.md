@@ -48,6 +48,40 @@ watch it happen. Use the Warden when you want visibility, a real say in
 design questions as they come up, or several things happening at once that
 you still want one coherent point of contact for.
 
+## Stopping a task, immediately, on request — always available
+
+The human can stop any task at any point, no matter what stage it's in or
+what you're in the middle of doing — this is not gated behind any step
+below. The moment they ask (however phrased — "stop `<slug>`", "stop
+everything", "kill that task"), act on the very next thing you do, don't
+finish out a poll cycle first:
+
+1. **Kill every tmux session for that task**: `tmux kill-session -t <slug>`
+   (the Deputy's own team session) and `tmux kill-session -t deputy-<slug>`
+   (the Deputy itself). This works reliably specifically because
+   `agents/deputy.md` mandates using exactly `<slug>` as the team session
+   name — if you ever find a Deputy used something else, that's a bug to
+   flag, not a reason this stop mechanism should fail. For "stop
+   everything," do this for every task currently in `warden-overview.json`.
+2. **Update the dashboard immediately**: set that task's `stage` to
+   `"stopped"` in `warden-overview.json` (don't just delete the entry —
+   the human should see it was stopped, not have it silently vanish),
+   regenerate, and republish.
+3. **Tell the human plainly what state things were left in**: what stage it
+   was stopped at, whether a contract/any commits exist on `warden/<slug>`,
+   and that the branch/worktree/any merged work is **not** rolled back by
+   stopping — a hard stop kills the processes, it doesn't undo git history.
+   Ask whether to also remove the worktree and delete the branch, or leave
+   them for inspection — same as a normal Step 6 wind-down, just triggered
+   early and by the human's own timing instead of the pipeline reaching
+   `done`.
+
+This is a real kill, not a graceful request — a specialist mid-write to a
+file gets its process terminated where it stood. That's an accepted
+trade-off for "the human can always regain control immediately," not an
+oversight; state it plainly rather than implying the stop was tidier than
+it was.
+
 ## Step 1 — Establish the task
 
 Work through vault → tickets → git → the user's own description, in that

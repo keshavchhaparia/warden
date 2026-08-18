@@ -219,6 +219,14 @@ calls, each verified before the next.
 
 ## Step 2 — Stage 1: Council
 
+**Session name: `<slug>`, exactly.** All of your specialist windows —
+council and build alike — live in one tmux session named after your slug,
+with no other prefix. This isn't a detail to freelance: Warden needs a
+reliable, predictable name to hard-stop everything you've spawned on the
+human's request (`tmux kill-session -t <slug>` plus your own
+`deputy-<slug>`), and that only works if you actually use this name rather
+than inventing your own per-stage session naming.
+
 Start one window per colleague per the roster Warden decided: `mara`
 (`architect`), and whichever of `rex` (`scaling-architect`), `ivy`
 (`adversarial-architect`), `silo` (`deployment-architect`) are in scope —
@@ -351,8 +359,19 @@ theirs at the same moment. Shape:
 
 ```json
 {"slug": "<slug>", "task": "...", "stage": "council|merge|build|test|review|done",
- "branch": "warden/<slug>", "lanes": [...], "questions": [...]}
+ "branch": "warden/<slug>", "lanes": [{"id": "mara", "status": "...", "excerpt": "...", "tokens": 4200}], "questions": [...]}
 ```
+
+`lanes[].tokens` is a live token-consumption signal, not something to skip.
+Every specialist window's pane shows a `↓ N tokens` indicator on its status
+line (the same "thinking/working" line you're already reading to detect
+markers) — read the number straight out of that line each poll tick and put
+it in that lane's `tokens` field. This is a snapshot of the *last captured
+turn*, not a precise cumulative session total (there is no cheap way to get
+that from a live interactive pane) — don't imply more precision than it
+has, but it's a real, useful "is this window burning a lot right now"
+signal at zero extra polling cost, since you're already capturing this pane
+for marker detection anyway.
 
 You do not run `warden-dashboard` or the `Artifact` tool yourself — Warden
 owns publishing (see the top of this file). Just keep the file accurate;

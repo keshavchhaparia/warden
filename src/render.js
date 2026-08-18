@@ -32,7 +32,7 @@ const STATUS_LABEL = {
   done: 'done',
 };
 
-const STAGE_LABEL = { council: 'COUNCIL', merge: 'MERGE', build: 'BUILD', test: 'TEST', review: 'REVIEW', done: 'DONE' };
+const STAGE_LABEL = { council: 'COUNCIL', merge: 'MERGE', build: 'BUILD', test: 'TEST', review: 'REVIEW', done: 'DONE', stopped: 'STOPPED' };
 
 function esc(s) {
   return String(s || '').replace(/[&<>"']/g, (c) => ({
@@ -44,9 +44,17 @@ function titleCase(s) {
   return String(s).charAt(0).toUpperCase() + String(s).slice(1);
 }
 
+function formatTokens(n) {
+  if (!n && n !== 0) return null;
+  if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k';
+  return String(n);
+}
+
 function renderLane(lane) {
   const ident = IDENTITY[lane.id] || { label: titleCase(lane.id), role: '', hex: '#888' };
   const status = lane.status || 'thinking';
+  const tokStr = formatTokens(lane.tokens);
+  const tokenBadge = tokStr ? `<span class="tok-badge" title="tokens seen in this window's last captured turn — a snapshot, not a precise running total">↓${tokStr}</span>` : '';
   return `
     <li class="lane" style="--dot:${ident.hex}">
       <span class="lane-dot" aria-hidden="true"></span>
@@ -54,6 +62,7 @@ function renderLane(lane) {
         <div class="lane-head">
           <span class="lane-name">${esc(ident.label)}</span>
           <span class="lane-role">${esc(ident.role)}</span>
+          ${tokenBadge}
           <span class="pill pill-${status}">${esc(STATUS_LABEL[status] || status)}</span>
         </div>
         <p class="lane-excerpt">${esc(lane.excerpt)}</p>
@@ -104,7 +113,7 @@ function renderTaskBoard(status) {
   <section class="task-board" id="task-${esc(slug)}">
     <header>
       <h1>${esc(task) || 'Untitled task'}</h1>
-      <span class="stage-pill">${stageLabel}</span>
+      <span class="stage-pill${stage === 'stopped' ? ' stage-pill-stopped' : ''}">${stageLabel}</span>
       <span class="branch-chip">${esc(branch)}</span>
     </header>
     <ul class="lanes">${lanesHtml}
@@ -173,6 +182,14 @@ const STYLE = `
     font: 0.78rem var(--mono); color: var(--text-muted);
     border: 1px solid var(--border); border-radius: 5px; padding: 0.25rem 0.55rem;
   }
+  .tok-badge {
+    font: 600 0.68rem var(--mono); color: var(--text-muted);
+    background: var(--border); padding: 0.1rem 0.4rem; border-radius: 99px;
+    cursor: help;
+  }
+  .tok-total {
+    font: 0.72rem var(--mono); color: var(--text-muted);
+  }
   ul.lanes { list-style: none; margin: 0 0 1.25rem; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
   .lane {
     display: flex; gap: 0.85rem; background: var(--surface); border: 1px solid var(--border);
@@ -192,6 +209,7 @@ const STYLE = `
   .pill-posted { background: var(--accent-soft); color: var(--accent); }
   .pill-waiting { background: var(--wait-soft); color: var(--wait); }
   .pill-done { background: var(--ok-soft); color: var(--ok); }
+  .stage-pill-stopped { background: var(--wait-soft); color: var(--wait); }
   .lane-excerpt {
     margin: 0.35rem 0 0; font: 0.82rem/1.45 var(--mono); color: var(--text-muted);
     overflow-wrap: anywhere;
@@ -226,6 +244,11 @@ function renderDashboard(input) {
   const data = input || {};
   const tasks = Array.isArray(data.tasks) ? data.tasks : [data];
   const title = tasks.length === 1 ? `Warden — ${esc(tasks[0].slug || 'task')}` : `Warden — ${tasks.length} active tasks`;
+  const grandTotal = tasks.reduce((sum, t) => sum + (t.lanes || []).reduce((s, l) => s + (l.tokens || 0), 0), 0);
+  const tokTotalStr = formatTokens(grandTotal);
+  const totalBadge = tokTotalStr
+    ? `<p class="tok-total" title="sum of each active window's last-seen turn token count — a rough live signal, not a precise session total">~${tokTotalStr} tokens (last-seen, across all windows)</p>`
+    : '';
   const heading = tasks.length === 1 ? '' : `
   <div class="page-head">
     <h0>Warden — active tasks</h0>
@@ -238,6 +261,7 @@ function renderDashboard(input) {
 
   return `<title>${title}</title>${STYLE}
 <div class="page">${heading}${singleUpdated}
+  ${totalBadge}
   ${body}
 </div>${SCRIPT}
 `;
