@@ -375,3 +375,40 @@ shape is right. Three ideas worth stealing, none built yet:
    from the file and resume polling them? Untested; likely doesn't fully
    work today (Warden holds tmux session names/context that isn't
    currently persisted anywhere the file captures).
+
+## 12. The live token badge is transient — vanishes once a window goes idle; the real source of truth is on disk
+
+Built a `↓ N tokens` badge sourced from the pane text already being
+captured for marker detection. Found immediately on first real use: that
+indicator is part of Claude Code's "actively thinking" status line — once
+a turn completes and the window goes idle, the line disappears entirely,
+not just changes. Asked for token consumption on a task where every window
+had already finished; every single one showed zero trace of ever having
+displayed a count. The badge only ever reflects a window that's *currently*
+generating, which is a much narrower window than "last-seen" implied.
+
+**The real fix, found and used to answer the actual question**: Claude Code
+writes the true per-turn API `usage` object (`input_tokens`,
+`cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`)
+to a session transcript at `~/.claude/projects/<cwd-encoded>/<uuid>.jsonl` —
+durable, accurate, and summable across a whole session, unlike the TUI
+line. Confirmed live: aggregated this across all 7 windows of one task
+(406 turns, ~210K real output tokens, ~49.2M total tokens processed) and
+found something the transient badge could never have shown — the Deputy's
+own polling loop accounted for more consumption (196 turns, 28.7M of the
+47.2M cache-read tokens) than all 6 specialists combined. That's real
+evidence for issue-adjacent idea "event-driven polling instead of
+sleep-and-poll" (see the firstmate-inspired ideas section) — not a hunch.
+
+**Not yet fixed in the dashboard itself** — `lanes[].tokens` still reads
+from the transient pane line, so it silently reports nothing for any
+window that's gone idle since its last active turn was captured, rather
+than falling back to the real transcript file. The transcript-file
+approach requires mapping a window to its session file (workdir → encoded
+project directory → most-recently-modified `.jsonl` in it), which is
+straightforward for a single window per directory but ambiguous when
+several specialists share one worktree (as council windows do) — multiple
+session files land in the same project directory with no cheap way from
+outside to say which file belongs to which window without also correlating
+launch order/timestamps. Worth doing properly rather than guessing at the
+mapping.
