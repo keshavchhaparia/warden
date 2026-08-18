@@ -37,11 +37,11 @@ done
 
 echo
 if command -v npm >/dev/null 2>&1; then
-  echo "Linking the warden-dashboard CLI onto PATH (npm link) ..."
-  (cd "$REPO_DIR" && npm link) && echo "linked: warden-dashboard is now on PATH" \
-    || echo "npm link failed or needs sudo — the skill still works without it, falling back to: node $REPO_DIR/bin/warden-dashboard.js"
+  echo "Linking warden-dashboard and warden-watch onto PATH (npm link) ..."
+  (cd "$REPO_DIR" && npm link) && echo "linked: warden-dashboard and warden-watch are now on PATH" \
+    || echo "npm link failed or needs sudo — the skill still works without it, falling back to: node $REPO_DIR/bin/warden-dashboard.js and $REPO_DIR/bin/watch-windows.sh"
 else
-  echo "npm not found — skipping CLI PATH link. The skill falls back to: node $REPO_DIR/bin/warden-dashboard.js"
+  echo "npm not found — skipping CLI PATH link. The skill falls back to: node $REPO_DIR/bin/warden-dashboard.js and $REPO_DIR/bin/watch-windows.sh"
 fi
 
 echo

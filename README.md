@@ -67,8 +67,9 @@ session afterward to pick up the skill.
 and Deputy is a real, separate `claude` process in its own tmux window —
 this isn't optional infrastructure, it's the whole mechanism). `npm` is
 optional — without it, the skill still works, just calling
-`node <repo>/bin/warden-dashboard.js` directly instead of the linked
-`warden-dashboard` shorthand (`SKILL.md` already documents the fallback).
+`node <repo>/bin/warden-dashboard.js` and `bash <repo>/bin/watch-windows.sh`
+directly instead of the linked `warden-dashboard`/`warden-watch` shorthands
+(`SKILL.md` already documents both fallbacks).
 
 ## What's here
 
@@ -84,8 +85,17 @@ optional — without it, the skill still works, just calling
   each file here for the ones this repo owns.
 - **`bin/warden-dashboard.js`** — zero-dependency CLI:
   `warden-dashboard <status.json> <out.html>` renders the live status
-  dashboard the skill publishes via Claude's `Artifact` tool on every poll
-  tick. See `src/render.js` for the `status.json` shape.
+  dashboard the skill publishes via Claude's `Artifact` tool whenever a
+  task's state actually changes. See `src/render.js` for the `status.json`
+  shape.
+- **`bin/watch-windows.sh`** (linked as `warden-watch`) — the event-driven
+  window watcher: given a stall threshold and one or more `session:window`
+  tmux targets, it checks locally (no LLM cost) until a target's rendered
+  output settles on a new marker or has gone stale, and only then prints a
+  line — meant to be armed with the `Monitor` tool so an LLM call only
+  happens when there's actually something to interpret. Replaced a fixed
+  20-30s sleep-and-poll loop that, measured live, cost more tokens than the
+  task's six build specialists combined — see `ISSUES.md` #13.
 - **`ISSUES.md`** — concrete bugs found by actually running this pipeline
   end to end (not theoretical) — read before changing the marker/polling
   mechanics, several of these are non-obvious.

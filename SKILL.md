@@ -167,35 +167,75 @@ dropped the second target live; this matters less here since you'll
 typically have few Deputies, but the discipline still applies if you're
 spawning more than one task at once.
 
-## Step 5 — Poll the Deputy, not its specialists
+## Step 5 — Watch the Deputy, not its specialists
 
 This is the entire reason a Deputy exists: you watch **one window per
-task**, not every specialist inside it.
+task**, not every specialist inside it. And you watch it event-driven, not
+on a fixed sleep-and-poll timer — a fixed-interval loop that re-invokes
+judgment on every tick regardless of whether anything changed is exactly
+what burned more tokens than all six specialists in a task combined, in a
+real measured run (see `ISSUES.md` #1). You don't pay for a check unless
+there's actually something to interpret.
 
-1. Capture the Deputy's window tail: `tmux capture-pane -t deputy-<slug>:deputy -p -S -3000`.
-2. Detect its markers by finding the line of the *last* `⏺` glyph and
-   searching from there to the end — not a bare grep (matches your own
-   just-sent prompt text) and not glyph-same-line-only (misses `DONE:`-style
-   closing markers many lines below the glyph that opened the turn). Same
-   technique `agents/deputy.md` uses one level down.
-3. `QUESTION-FOR-WARDEN:` → relay the exact question to the user —
-   `AskUserQuestion` for closed-ended items, plain text for open ones, and
-   this can genuinely be multi-round. Once answered, paste the answer back
-   into the Deputy's window the same way you sent the original prompt.
-4. `TASK-DONE:` → the Deputy is finished. Move to Step 6.
-5. Otherwise → still working. Update this task's entry in
-   `warden-overview.json` by reading whatever the Deputy has written there
-   itself (it owns updating its own entry — you don't reconstruct it from
-   raw pane text), regenerate `warden-overview.html` via `warden-dashboard`,
-   and republish to the **same `file_path` every tick, for every task** —
-   one URL for the whole board, live-updating regardless of which task
-   caused the change. Space polls 20-30s apart; if a Deputy's window shows
-   no change across several polls, surface that to the user rather than
-   waiting silently forever.
+1. Arm a watcher with the **`Monitor`** tool, one call covering **every**
+   active Deputy at once (not one Monitor per task — the whole point is
+   staying free to take on more tasks, so one lightweight event stream for
+   the whole board beats N separate ones):
+   ```
+   warden-watch 240 deputy-<slug-a>:deputy deputy-<slug-b>:deputy ...
+   ```
+   (`warden-watch` is `bin/watch-windows.sh` from this repo, linked onto
+   `PATH` by `setup.sh` the same way `warden-dashboard` is. If `npm link`
+   wasn't available at setup time, fall back to
+   `bash <repo>/bin/watch-windows.sh` directly.) `240` is the stall
+   threshold in seconds — how long a Deputy's window can go completely
+   unchanged before you're told, not a poll interval. The script itself
+   does the cheap local
+   checking (a `tmux capture-pane` hash, no LLM call) and only prints a line
+   — which is what triggers your notification — when a marker actually
+   appears or a window has genuinely gone stale. It exits on its own once
+   every watched target has emitted `TASK-DONE:`, so you don't have to
+   babysit it. `persistent: true` if you don't have a natural endpoint
+   sooner (e.g. you're also waiting on the human for something else).
+2. When you're notified, you'll get one or more `EVENT <target> <marker>` /
+   `STALL <target> <seconds>` lines — Monitor batches events that land
+   close together into one notification, so a fan-out of several Deputies
+   finishing near-simultaneously arrives as one message, not several.
+3. Per line:
+   - `EVENT ... QUESTION-FOR-WARDEN: ...` → relay the exact question to the
+     user — `AskUserQuestion` for closed-ended items, plain text for open
+     ones, and this can genuinely be multi-round. Once answered, paste the
+     answer back into that Deputy's window the same way you sent the
+     original prompt (`tmux send-keys ... Enter`). **No need to re-arm** —
+     a question doesn't end that target's watch (only `TASK-DONE:` does),
+     so the same still-running `Monitor` call keeps covering it and will
+     fire again on its next marker.
+   - `EVENT ... TASK-DONE: ...` → that Deputy is finished. Move to Step 6
+     for it. If other Deputies are still active, they stay covered by this
+     same Monitor call — no need to re-arm just because one finished.
+   - `STALL <target> <seconds>` → surface it to the user rather than
+     waiting silently forever; don't treat it as fatal on its own; the
+     window may just be mid-thought on something slow. The same call keeps
+     running afterward — a stall doesn't end the watch either.
+   - Only re-arm `Monitor` when the whole call has actually ended: either
+     every target hit `TASK-DONE:` (the script exits 0 on its own) or it
+     hit its `timeout_ms` while tasks are still active — and when you do,
+     re-arm with only the targets that are still running, not the ones
+     already done.
+4. Whenever you act on an `EVENT` (answer relayed, or a task moved to
+   Step 6), update that task's entry in `warden-overview.json` by reading
+   whatever the Deputy has written there itself (it owns updating its own
+   entry — you don't reconstruct it from raw pane text), regenerate
+   `warden-overview.html` via `warden-dashboard`, and republish to the
+   **same `file_path` every time, for every task** — one URL for the whole
+   board. You no longer need to do this "every tick" since there is no
+   tick; do it on every real event instead.
 
-If you're running more than one task, this loop covers all of them — poll
-each Deputy in turn, in separate shell calls (never two different windows'
-`tmux` commands in one call).
+If `Monitor` genuinely isn't available to you, fall back to capturing each
+Deputy's tail directly (`tmux capture-pane -t deputy-<slug>:deputy -p -S -3000`,
+marker-detected via the last-`⏺`-line-to-end technique) on a 20-30s sleep
+loop — but treat that as a degraded fallback, not the default, and say so
+to the user rather than silently reverting.
 
 ## Step 6 — Relay the final report, sync docs, offer next steps
 
@@ -227,7 +267,7 @@ Deputy↔specialist one it sits above: a dropped message here is just as
 costly as one between a Deputy and its specialists. Treat the first real
 run of this two-layer version as a test of the *relay* itself, not just the
 task — if a Deputy's window goes quiet without a marker, the dashboard goes
-stale, or a Deputy's own poll loop stalls, that's this skill's plumbing to
+stale, or a Deputy's own watcher stalls, that's this skill's plumbing to
 fix. See `agents/deputy.md`'s own "known rough edge" section for everything
 below the Deputy layer — none of that changed, it just isn't Warden's
 problem to watch directly anymore.

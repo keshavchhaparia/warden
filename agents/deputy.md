@@ -88,7 +88,8 @@ once attention goes to debugging something else.
 
 You do not run the `Artifact` publish yourself — Warden owns that (it's the
 one holding the actual conversation with the human). Just keep this file
-accurate; Warden re-reads and republishes it on its own poll cadence.
+accurate; Warden re-reads and republishes it whenever its own watcher fires
+on this task.
 
 ### Git isolation — branch and worktrees, before any window opens
 
@@ -324,32 +325,70 @@ before Test:
 
 Silo does not get a window here.
 
-## Step 4 — The polling loop (Otto's job, repeated)
+## Step 4 — Watch the stage, event-driven (Otto only when there's a real question)
 
-After starting a stage's window(s):
+The old version of this step invoked Otto on a fixed 20-30s timer, for
+every active window, on every tick — whether or not anything had actually
+happened. In a real measured run, that loop alone accounted for more
+tokens than all six build specialists combined (see `ISSUES.md` #1). Otto's
+judgment is genuinely needed exactly once per specialist question, not
+once per clock tick — everything else (has it posted, is it done) is a
+plain fact already sitting in the text, not something that needs an LLM to
+decide.
 
-1. Capture each active window's tail: `tmux capture-pane -t <session>:<name> -p -S -500`.
-2. Invoke the `overseer` agent (Otto) **via your `Task` tool** — a real
-   subagent call, not a tmux window. Otto is deliberately stateless (his own
-   persona file says so explicitly: no memory between calls, every call's
-   input must contain everything needed) — spawning him as a live tmux
-   process instead defeats that and wastes a whole window on something
-   meant to be a lightweight, repeated, memoryless check. If `Task` doesn't
-   appear to be available to you, that's a `QUESTION-FOR-WARDEN:`, not a
-   reason to improvise a tmux-window workaround. Give him the contract,
-   task description, and every active window's tail. Parse his
-   ```otto-verdict``` block from the returned result.
-3. Per verdict: `working` → keep polling. `question_answered` → send Otto's
-   answer back into that window. `needs_human` → **this is a
-   `QUESTION-FOR-WARDEN:`** — output it and wait for the answer pasted back
-   into *this* window, then relay it into the specialist's window the same
-   way. `done` → record the summary, stop polling that window.
-4. Update your task's entry in `warden-overview.json` (Step 5 below) on
-   every tick, not just at stage boundaries.
-5. Space polls 20-30s apart. If a window shows no change across several
-   polls and isn't done, that's worth a `QUESTION-FOR-WARDEN:` too, rather
-   than polling silently forever.
-6. When every window in the current stage is `done`, move to the next.
+1. Arm a watcher with the **`Monitor`** tool, covering every window in the
+   current stage in one call:
+   ```
+   warden-watch 240 <slug>:mara <slug>:rex <slug>:ivy ...
+   ```
+   (`warden-watch` is `bin/watch-windows.sh` from this repo, linked onto
+   `PATH` by `setup.sh` the same way `warden-dashboard` is. If `npm link`
+   wasn't available at setup time, fall back to
+   `bash <repo>/bin/watch-windows.sh` directly.) `240` is a stall threshold
+   in seconds, not a poll interval — the script checks cheaply and locally
+   (a `tmux capture-pane` hash, no LLM call) and only prints a line, which
+   is what triggers your notification, when a marker actually appears or a
+   window has genuinely gone stale. It exits on its own once every target
+   in the call has emitted `DONE:`. `persistent: true` if the stage might
+   outlast a single `timeout_ms` window.
+2. Per notification line:
+   - `EVENT <target> POSITION: ...` / `EVENT <target> DONE: ...` — these are
+     plain facts, not judgment calls. Record them directly (consolidate
+     `POSITION:`s per Step 2, or mark that window done) — **do not invoke
+     Otto for these**, that's the exact waste this redesign removes.
+   - `EVENT <target> QUESTION: ...` — **this is where Otto earns his call.**
+     Invoke the `overseer` agent **via your `Task` tool** — a real subagent
+     call, not a tmux window (Otto is deliberately stateless; spawning him
+     as a live process instead defeats that and wastes a window on a
+     lightweight, memoryless check). If `Task` doesn't appear to be
+     available to you, that's a `QUESTION-FOR-WARDEN:`, not a reason to
+     improvise a tmux-window workaround. Give him the contract, task
+     description, and that window's tail (`tmux capture-pane -t <target> -p
+     -S -500`). Parse his ```otto-verdict``` block: `question_answered` →
+     send his answer back into that window (`tmux send-keys`) — the watcher
+     keeps covering it, no re-arm needed. `needs_human` → **this is a
+     `QUESTION-FOR-WARDEN:`** — output it and wait for the answer pasted
+     back into *this* window, then relay it into the specialist's window
+     the same way.
+   - `STALL <target> <seconds>` → your own call, not Otto's — if a window
+     has gone genuinely quiet and isn't done, that's worth a
+     `QUESTION-FOR-WARDEN:` rather than waiting silently forever. Reading
+     that window's tail first to see if it's plausibly still mid-thought on
+     something slow (vs. actually hung) is worth doing before escalating.
+3. Update your task's entry in `warden-overview.json` (Step 5 below)
+   whenever you act on a line above — there's no more "every tick" to hook
+   this to, since there is no tick.
+4. Only re-arm `Monitor` when the whole call has actually ended: every
+   target in it hit `DONE:` (the script exits on its own), or it hit its
+   `timeout_ms` while some are still active — re-arm with only the
+   still-running ones.
+5. When every window in the current stage is `done`, move to the next
+   stage (a fresh `Monitor` call for that stage's windows).
+
+If `Monitor` genuinely isn't available to you, fall back to capturing each
+window's tail directly on a 20-30s sleep loop and invoking Otto every tick
+as before — but that's a degraded fallback, not the default; say so in your
+eventual report rather than silently reverting.
 
 ## Step 5 — Keep your dashboard entry current
 
@@ -364,18 +403,20 @@ theirs at the same moment. Shape:
 
 `lanes[].tokens` is a live token-consumption signal, not something to skip.
 Every specialist window's pane shows a `↓ N tokens` indicator on its status
-line (the same "thinking/working" line you're already reading to detect
-markers) — read the number straight out of that line each poll tick and put
-it in that lane's `tokens` field. This is a snapshot of the *last captured
+line. Marker detection is now the watcher script's job (Step 4) rather than
+something you read every tick yourself, so update this field whenever you
+touch the dashboard entry: a quick `tmux capture-pane -t <target> -p -S -5`
+on that window is cheap (no LLM cost, this is a local shell call) and gets
+you the current badge value. This is a snapshot of the *last captured
 turn*, not a precise cumulative session total (there is no cheap way to get
-that from a live interactive pane) — don't imply more precision than it
-has, but it's a real, useful "is this window burning a lot right now"
-signal at zero extra polling cost, since you're already capturing this pane
-for marker detection anyway.
+that from a live interactive pane, and the badge itself vanishes once a
+window goes idle — see `ISSUES.md` #12 for the real, JSONL-based way to get
+exact totals after the fact) — don't imply more precision than it has, but
+it's a real, useful "is this window burning a lot right now" signal.
 
 You do not run `warden-dashboard` or the `Artifact` tool yourself — Warden
 owns publishing (see the top of this file). Just keep the file accurate;
-update it every poll tick.
+update it whenever you act on a watcher event (Step 4).
 
 ## Step 6 — Quill writes the record
 

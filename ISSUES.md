@@ -23,6 +23,9 @@ real capture from that moment; everything else refers to the current name.
 | 8 | [Telling a colleague to "include X's section" doesn't work — windows share no memory](#8-telling-a-colleague-to-include-xs-section-doesnt-work--windows-share-no-memory) | Fixed (in `SKILL.md`) |
 | 9 | [An implementer crossing into the other side's owned file causes a real merge conflict](#9-an-implementer-crossing-into-the-other-sides-owned-file-causes-a-real-merge-conflict) | Fixed (in `SKILL.md` + both implementer personas) |
 | 10 | [A Deputy did the implementation itself instead of delegating](#10-a-deputy-did-the-implementation-itself-instead-of-delegating) | Fixed (in `agents/deputy.md`), re-validation pending |
+| 11 | [Deputy had no way to actually invoke Otto — improvised a live tmux window instead](#11-deputy-had-no-way-to-actually-invoke-otto--improvised-a-live-tmux-window-instead) | Fixed (in `SKILL.md` + `agents/deputy.md`) |
+| 12 | [The live token badge is transient — vanishes once a window goes idle](#12-the-live-token-badge-is-transient--vanishes-once-a-window-goes-idle-the-real-source-of-truth-is-on-disk) | Open (dashboard still reads the transient line; real numbers require the JSONL fix below) |
+| 13 | [Fixed-interval polling replaced with an event-driven watcher](#13-fixed-interval-polling-replaced-with-an-event-driven-watcher) | Fixed (`bin/watch-windows.sh` + `SKILL.md` + `agents/deputy.md`) |
 
 ---
 
@@ -355,14 +358,9 @@ nearly the same architecture (single point of contact, isolated worktree
 crew, tmux visibility). Convergent design is itself a decent signal the
 shape is right. Three ideas worth stealing, none built yet:
 
-1. **Event-driven polling instead of sleep-and-poll.** Their supervisor
+1. **Event-driven polling instead of sleep-and-poll.** ~~Their supervisor
    "sleeps between state changes, wakes only when intervention is needed,"
-   explicitly zero-token while idle. Warden/Deputy currently capture every
-   active pane and re-check markers on a fixed cadence (every 15-30s)
-   regardless of whether anything changed — real, avoidable token cost on
-   every idle tick. Worth investigating whether a genuine blocking wait
-   (on a tmux event, or a file-change signal a window writes on producing
-   new output) is achievable instead of fixed-interval polling.
+   explicitly zero-token while idle.~~ **Done — see issue #13.**
 2. **A "turn-end" backstop.** A specific check for "is this window's model
    still actively generating" vs. genuinely idle, separate from marker
    detection — a defense against the exact false-stall/false-done class of
@@ -412,3 +410,77 @@ session files land in the same project directory with no cheap way from
 outside to say which file belongs to which window without also correlating
 launch order/timestamps. Worth doing properly rather than guessing at the
 mapping.
+
+## 13. Fixed-interval polling replaced with an event-driven watcher
+
+Direct follow-up to issue #12's measurement: in that same run, the
+Deputy's own polling loop (invoking Otto every 20-30s regardless of
+whether anything had changed) accounted for 196 of 406 total turns and
+28.7M of 47.2M cache-read tokens — more than all six build specialists
+combined. The fix wasn't the caching discount (cache reads are already
+~10% of fresh-input price); it was the *count* of re-invocations paying
+that discount over and over for context that hadn't changed at all.
+
+**First approach tried and rejected: `tmux pipe-pane` on the raw byte
+stream.** The obvious "genuinely event-driven" design is to stream a
+window's raw pty output to a file (`tmux pipe-pane -o -t <target> 'cat >>
+log'`) and block on it with `tail -f log | grep -m1 <marker>`. Tested live
+against a real running Claude Code TUI session before writing this
+anywhere: **it doesn't work.** Claude Code's TUI redraws using
+cursor-addressing escape sequences (`\x1b[<row>;<col>H`, `\x1b[<col>G`),
+not literal newlines or space characters — a rendered marker line like
+`⏺ DONE: foo` can appear in the raw stream as `DONE:` + a cursor-jump
+escape + `foo`, with no space byte at all, and can be split across several
+separate "screen redraw" frames concatenated with no newline between them.
+Grepping that stream — even after stripping ANSI codes with a regex — is
+unreliable: words run together, markers can appear mid-redraw before
+settling, and a single "line" in the raw log can be an entire multi-frame
+screen repaint several KB long. Do not re-attempt raw pty-stream grepping
+against this TUI; it was tried and empirically falsified.
+
+**What actually works, and is now built:** `tmux capture-pane` already
+does the terminal emulation correctly (this is the same primitive the
+"last ⏺ line, search to end" technique from issue #1 already relies on) —
+the problem was never snapshot-based detection, it was *how often* an
+LLM was invoked to interpret a snapshot. `bin/watch-windows.sh` separates
+the two: a plain shell loop calls `tmux capture-pane` every second (zero
+LLM cost — this is a local process, not an API call), hashes the output,
+and only once a window's render has held stable for two consecutive checks
+does it grep the settled text for a marker. It prints a line to stdout
+only on an actual new marker or a genuine stall — silent otherwise — which
+is exactly the shape the `Monitor` tool is built for: arm it once with
+`Monitor`, and it delivers a notification (hence: only then does an LLM
+get invoked at all) exactly when there's something to act on, not on a
+fixed cadence. `SKILL.md` Step 5 and `agents/deputy.md` Step 4 now both use
+this — mechanical markers (`DONE:`/`POSITION:`/`TASK-DONE:`) are handled
+directly with no Otto call at all; only a `QUESTION:` (or
+`QUESTION-FOR-WARDEN:`, at the Warden level) invokes Otto, since answering
+one is the one place actual judgment is needed.
+
+One interface detail worth keeping: the script takes full `session:window`
+tmux target strings rather than a separate session argument plus a window
+list, specifically so **one** `Monitor` call can cover targets that live in
+*different* tmux sessions — e.g. the Warden watching every active Deputy
+session at once, not one watcher per task. This is the same "keep Warden
+free to take on more tasks" goal the Deputy model itself exists for.
+
+Written for bash 3.2 (macOS's shipped `/bin/bash`) deliberately — an
+earlier draft used `declare -A` associative arrays and failed immediately
+under `npm link`'s invocation (`declare: -A: invalid option`, exit 2) since
+macOS bash predates 4.0. Rewritten with parallel indexed arrays. Both the
+marker-detection fix and the bash-3.2 rewrite were caught by actually
+running the script against a real tmux/Claude Code session (single window,
+then two windows with independent completion, then through the linked
+`warden-watch` command exactly as the skill invokes it) before being
+written into `SKILL.md`/`agents/deputy.md` — not assumed to work from
+reading the design.
+
+**Validated so far**: single-window marker detection (`QUESTION:`, then
+`DONE:`), two-window independent completion with per-window tagging and
+correct self-termination once both are done, and the same through the
+actual `npm link`-installed `warden-watch` binary. **Not yet validated**:
+a real full end-to-end task run using this mechanism instead of the old
+sleep loop (the two-window test was a scratch simulation, not a real
+council/build run) — do that before trusting the mechanism under real
+multi-hour specialist workloads, and confirm the token savings actually
+materialize the way issue #12's numbers predict.

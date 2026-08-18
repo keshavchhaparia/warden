@@ -6,7 +6,8 @@
   "private": true,
   "type": "commonjs",
   "bin": {
-    "warden-dashboard": "bin/warden-dashboard.js"
+    "warden-dashboard": "bin/warden-dashboard.js",
+    "warden-watch": "bin/watch-windows.sh"
   },
   "main": "src/render.js",
   "files": [
