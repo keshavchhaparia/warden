@@ -212,16 +212,44 @@ exactly the kind of thing that gets dropped once attention moves elsewhere.
    — unless it's already been given out earlier in this same session
    (Step 1's reconciliation, or an earlier task), in which case say the
    board updated rather than repeating the same link.
+6. **Arm the state-watcher, once per session, and never re-arm it for a
+   later task.** A Deputy updates `<wardenState>` continuously as it works
+   (a stage moving from `council` to `build`, a new lane appearing) and
+   none of that is a tmux pane marker — it's a plain file write, so
+   Step 6's per-Deputy watcher never sees it and the published dashboard
+   can sit stage-stale for however long a Deputy goes without asking a
+   question or finishing. Close that gap directly instead of relying on
+   yourself to remember to republish:
+   ```
+   warden-watch-state <wardenState>
+   ```
+   (`warden-watch-state` is `bin/watch-state.sh`, linked onto `PATH` by
+   `setup.sh` the same way the others are; fall back to `bash
+   <repo>/bin/watch-state.sh <wardenState>` if `npm link` wasn't
+   available.) Arm this via `Monitor` with `persistent: true` — it runs
+   for the life of the session, watching the one `<wardenState>` file
+   every task shares, and is not per-task the way Step 6's Deputy-window
+   watcher is. If you already armed it (this same conversation, an
+   earlier task, or Step 1's reconciliation found it still needed), don't
+   arm a second copy — one is enough for the whole board.
 
-**Then spawn the Deputy** — a single tmux session/window, sized generously
-at creation (`-x 220 -y 3000`, same reasoning as every other window: Claude
-Code's TUI keeps no real scrollback, so undersizing loses output
-permanently):
+**Then spawn the Deputy** — a single tmux session/window, created through
+`warden-window` so it is correctly sized. Claude Code's TUI keeps no real
+scrollback, so an undersized window loses agent output permanently; and
+`tmux new-window` both rejects `-x`/`-y` and does not inherit the session's
+size, which silently produced 166x37 windows in a live run (`ISSUES.md` #19).
+`warden-window` creates, resizes, and **verifies** the size, failing loudly
+instead of leaving a too-small window in play:
 
 ```bash
-tmux new-session -d -s deputy-<slug> -n deputy -c <projectRoot> -x 220 -y 3000
+warden-window deputy-<slug> deputy <projectRoot>          # -> "deputy-<slug>:deputy (220x3000)"
 tmux send-keys -t deputy-<slug>:deputy 'claude --tools "Read,Write,Bash,Glob,Grep,Task"' Enter
 ```
+
+(`warden-window` is `bin/new-window.sh`, on `PATH` via `setup.sh` like the
+others; fall back to `bash <repo>/bin/new-window.sh` if `npm link` wasn't
+available. Launching `claude` itself is a plain shell line, so `send-keys`
+is fine for it — it is only *prompt* text that needs `warden-send` below.)
 
 Handle the first-time-directory trust prompt exactly as documented in
 `agents/deputy.md` (poll for it, accept, don't trust a fixed sleep) before
@@ -238,13 +266,39 @@ Scratchpad: <scratchpad>
 Warden state: <wardenState>
 ```
 
-Paste via `load-buffer`/`paste-buffer`, not inlined `send-keys` — same
-reasoning as every other window (long, multi-paragraph, can contain
-characters fragile as a shell argument). One target per shell call — issuing
-commands for two different windows back to back in one call has repeatedly
-dropped the second target live; this matters less here since you'll
-typically have few Deputies, but the discipline still applies if you're
-spawning more than one task at once.
+**Deliver it with `warden-send`, never with raw `send-keys` or
+`load-buffer`/`paste-buffer`.** This is not a style preference — both of the
+older mechanisms fail silently, and both did so repeatedly in a real run:
+
+- Long content is treated as a bracketed paste, collapses to a "paste again
+  to expand" placeholder, and submits only a **fragment**. A 519-line Deputy
+  brief arrived as its last two lines, with no error on either side
+  (`ISSUES.md` #18). A deliberate, correctly-sequenced `Enter` does not save
+  you; there is nothing to notice.
+- Input boxes accumulate text that was never submitted, so a later send
+  concatenates onto the residue — and an instruction can sit unsent
+  indefinitely while the window merely looks idle. One run stalled at four
+  separate handoffs this way, and a plain `Enter` did not clear it
+  (`ISSUES.md` #20).
+
+`warden-send` (`bin/send-to-window.sh`) clears the box first, spills anything
+long to a file and sends only a short directive naming it, presses Enter, then
+**verifies the text actually left the prompt line** — retrying, and finally
+exiting non-zero, instead of letting you believe an undelivered message landed:
+
+```bash
+warden-send deputy-<slug>:deputy --file <scratchpad>/deputy-prompt.txt \
+  --label "Your operating brief and task."
+warden-send deputy-<slug>:deputy --message "short instruction"   # spills automatically if long
+```
+
+**Check its exit code.** A non-zero result means the agent never received the
+message; treat that as a failed handoff, not a delivered one.
+
+One target per shell call — issuing commands for two different windows back to
+back in one call has repeatedly dropped the second target live; this matters
+less here since you'll typically have few Deputies, but the discipline still
+applies if you're spawning more than one task at once.
 
 ## Step 6 — Watch the Deputy, not its specialists
 
@@ -285,7 +339,8 @@ there's actually something to interpret.
      user — `AskUserQuestion` for closed-ended items, plain text for open
      ones, and this can genuinely be multi-round. Once answered, paste the
      answer back into that Deputy's window the same way you sent the
-     original prompt (`tmux send-keys ... Enter`). **No need to re-arm** —
+     original prompt (`warden-send <target> --message "..."`, checking its
+     exit code). **No need to re-arm** —
      a question doesn't end that target's watch (only `TASK-DONE:` does),
      so the same still-running `Monitor` call keeps covering it and will
      fire again on its next marker.
@@ -321,15 +376,27 @@ there's actually something to interpret.
      hit its `timeout_ms` while tasks are still active — and when you do,
      re-arm with only the targets that are still running, not the ones
      already done.
-4. Whenever you act on an `EVENT` (answer relayed, or a task moved to
-   Step 7), re-read `<wardenState>` — that task's entry is already current
-   (the Deputy owns updating its own entry; you don't reconstruct it from
-   raw pane text) — regenerate the HTML via `warden-dashboard`, and
-   republish via the `Artifact` tool using the `url` stored in
-   `dashboardUrl` (Step 5) so it's the same dashboard every time, for every
-   task, across the whole board — not just the same `file_path` within
-   this one session. You no longer need to do this "every tick" since
-   there is no tick; do it on every real event instead.
+   - `EVENT stateChanged <path>` — from Step 5's separate, session-long
+     `warden-watch-state` call, not the per-Deputy watcher above. This is
+     a plain fact, not a judgment call, exactly like a `POSITION:`/`DONE:`
+     line: some task's entry in `<wardenState>` just changed on disk (a
+     Deputy moved stage, added a lane, updated a token count), so
+     regenerate and republish immediately — no Otto, no interpretation
+     needed, just the two mechanical commands in point 4 below. This is
+     what keeps the dashboard honest *between* a Deputy's own markers,
+     e.g. while it's silently building for ten minutes with nothing to
+     say on its own window.
+4. Whenever you act on an `EVENT` — a question relayed, a task moved to
+   Step 7, **or a `stateChanged` line** — re-read `<wardenState>` — the
+   changed task's entry is already current (the Deputy owns updating its
+   own entry; you don't reconstruct it from raw pane text) — regenerate
+   the HTML via `warden-dashboard`, and republish via the `Artifact` tool
+   using the `url` stored in `dashboardUrl` (Step 5) so it's the same
+   dashboard every time, for every task, across the whole board — not
+   just the same `file_path` within this one session. You no longer need
+   to do this "every tick" since there is no tick; do it on every real
+   event instead — and with the state-watcher armed, "every real event"
+   now includes a Deputy's own silent progress, not only its markers.
 
 If `Monitor` genuinely isn't available to you, fall back to capturing each
 Deputy's tail directly (`tmux capture-pane -t deputy-<slug>:deputy -p -S -3000`,

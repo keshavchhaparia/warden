@@ -8,7 +8,10 @@
   "bin": {
     "warden-dashboard": "bin/warden-dashboard.js",
     "warden-watch": "bin/watch-windows.sh",
-    "warden-tokens": "bin/session-tokens.js"
+    "warden-watch-state": "bin/watch-state.sh",
+    "warden-tokens": "bin/session-tokens.js",
+    "warden-send": "bin/send-to-window.sh",
+    "warden-window": "bin/new-window.sh"
   },
   "main": "src/render.js",
   "files": [

@@ -104,18 +104,25 @@ while true; do
       # settled for 2 consecutive checks (~2s at the default cadence below)
       # -> safe to treat this render as final, not mid-redraw
       if [ "${stable_count[$i]}" -eq 2 ]; then
-        # "last ⏺ line, search to end": Claude Code prefixes each assistant
-        # turn with a ⏺ glyph; the marker line itself is prefixed "⏺ <MARKER>:"
-        # rather than sitting on its own line, so the pattern allows that
-        # optional prefix as well as a bare start-of-line match. Covers both
-        # the specialist-level protocol (QUESTION:/DONE:/POSITION:) and the
+        # "last ⏺ line, search to end": Claude Code prefixes the FIRST line of
+        # each assistant turn with a ⏺ glyph and INDENTS every continuation
+        # line by two spaces. Closing markers (DONE:/TASK-DONE:) and mid-report
+        # markers (QUESTION-FOR-WARDEN:) are, by protocol, written at the end
+        # of a long message — so they are always continuation lines and always
+        # indented. The pattern MUST therefore allow leading whitespace; see
+        # ISSUES.md #17, where an anchored '^(⏺ )?' regex made every marker in
+        # a full live run invisible and reported them as STALLs instead.
+        # Covers the specialist protocol (QUESTION:/DONE:/POSITION:) and the
         # Deputy->Warden protocol (QUESTION-FOR-WARDEN:/TASK-DONE:).
         marker_block="$(printf '%s' "$pane" | awk '/⏺/{p=NR} {a[NR]=$0} END{for(i=p;i<=NR;i++) print a[i]}')"
-        marker_line="$(printf '%s' "$marker_block" | grep -m1 -E '^(⏺ )?(QUESTION-FOR-WARDEN|TASK-DONE|QUESTION|DONE|POSITION):' || true)"
+        marker_line="$(printf '%s' "$marker_block" | grep -m1 -E '^[[:space:]]*(⏺[[:space:]]*)?(QUESTION-FOR-WARDEN|TASK-DONE|QUESTION|DONE|POSITION):' || true)"
+        # normalise: strip the indent/glyph so downstream comparison and output
+        # are stable regardless of how the TUI happened to render it
+        marker_line="$(printf '%s' "$marker_line" | sed -E 's/^[[:space:]]*(⏺[[:space:]]*)?//')"
         if [ -n "$marker_line" ] && [ "$marker_line" != "${prev_marker[$i]}" ]; then
           prev_marker[$i]="$marker_line"
           echo "EVENT ${t} ${marker_line}"
-          if printf '%s' "$marker_line" | grep -q -E '^(⏺ )?(DONE|TASK-DONE):'; then
+          if printf '%s' "$marker_line" | grep -q -E '^[[:space:]]*(⏺[[:space:]]*)?(DONE|TASK-DONE):'; then
             is_done[$i]=1
           fi
         fi

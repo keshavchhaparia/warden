@@ -153,13 +153,22 @@ scrolled past is gone permanently. Confirmed live: `history_size` was `0`
 on every window despite a `2000`-line `history_limit`. Set an explicit
 large size on every window:
 
+**Use `warden-window`, not raw `tmux new-window`.** `new-window` REJECTS
+`-x`/`-y` on tmux 3.7b, and a new window does NOT inherit its session's
+size — in a live run every specialist window after the first came up
+**166x37**, silently destroying pane visibility for exactly the reason above
+(`ISSUES.md` #19). `warden-window` creates, resizes, and *verifies* the size,
+and handles the new-session-vs-new-window distinction for you:
+
 ```bash
-tmux new-window -t <session> -n <name> -c <workdir> -x 220 -y 3000
+warden-window <session> <name> <workdir>     # -> "<session>:<name> (220x3000)"
 tmux send-keys -t <session>:<name> 'claude --tools "<verbatim tools: value>"<append --model <verbatim model: value> only if present>' Enter
 ```
 
-(For the very first window of a session, use `tmux new-session -d -s
-<session> -n <name> -c <workdir> -x 220 -y 3000` instead of `new-window`.)
+It exits non-zero if the window did not reach 220x3000 — treat that as fatal
+for that window rather than launching an agent whose output you cannot read.
+(Launching `claude` is a plain shell line, so `send-keys` is correct there;
+it is only *prompt text* that needs `warden-send`, below.)
 
 **Handle the first-time-directory trust prompt before anything else.** Every
 worktree is brand-new to Claude Code, so the very first `claude` launch in
@@ -179,17 +188,32 @@ for i in $(seq 1 20); do
 done
 ```
 
-Then send the actual task via a buffer paste, not `send-keys` with the text
-inlined:
+**Then deliver the task with `warden-send`. Never `load-buffer`/`paste-buffer`,
+never a long `send-keys`.** Both older mechanisms fail SILENTLY and both did
+so repeatedly in a real run:
+
+- Long content is treated as a bracketed paste, collapses to a "paste again
+  to expand" placeholder, and submits only a **fragment**. A 519-line brief
+  arrived as its last two lines; specialist prompts arrived as `E: yet.`
+  (`ISSUES.md` #18). The "redundant second Enter" this file used to recommend
+  does not help — there is nothing to notice, on either side.
+- Input boxes accumulate never-submitted text, so the next send concatenates
+  onto the residue, and an instruction can sit unsent while the window merely
+  looks idle. One run stalled at four separate handoffs this way
+  (`ISSUES.md` #20).
 
 ```bash
-tmux load-buffer -b <name>_buf <prompt-file>
-tmux paste-buffer -b <name>_buf -t <session>:<name>
-sleep 1
-tmux send-keys -t <session>:<name> Enter
-sleep 2
-tmux send-keys -t <session>:<name> Enter   # a lone Enter right after paste sometimes doesn't register — a redundant second one is harmless
+warden-send <session>:<name> --file <prompt-file> --label "<one-line summary>"
 ```
+
+`warden-send` clears the input box first, sends only a short directive naming
+the prompt file (no length ceiling, and the prompt stays on disk for
+inspection), presses Enter, and then **verifies your text actually left the
+prompt line** — retrying, and finally exiting non-zero.
+
+**Check the exit code every time.** Non-zero means that specialist never
+received its prompt. Do not proceed as though it did: that is precisely the
+failure that looks like a working agent going quiet.
 
 Prompt file content (full persona body after the frontmatter, then task
 context, then whichever protocol applies), and for any writer window
@@ -389,7 +413,8 @@ decide.
      to judge whether the window has stopped. Parse his
      ```otto-verdict``` block:
      - `question_answered` or `missing_marker` → send his `answer` back
-       into that window (`tmux send-keys`) — same handling either way. A
+       into that window (`warden-send <target> --message "..."`, checking its
+       exit code) — same handling either way. A
        stall that turns out to be a persona that finished the real work but
        narrated it in prose instead of the literal marker (confirmed live,
        more than once, across more than one persona — see `ISSUES.md` #2)

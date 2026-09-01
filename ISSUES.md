@@ -28,7 +28,11 @@ real capture from that moment; everything else refers to the current name.
 | 13 | [Fixed-interval polling replaced with an event-driven watcher](#13-fixed-interval-polling-replaced-with-an-event-driven-watcher) | Fixed (`bin/watch-windows.sh` + `SKILL.md` + `agents/deputy.md`) |
 | 14 | [Turn-end backstop verified: the watcher can't false-stall on a long thinking phase](#14-turn-end-backstop-verified-the-watcher-cant-false-stall-on-a-long-thinking-phase) | Verified (no code change needed) |
 | 15 | [Restart reconciliation: warden-overview.json moved out of the session-specific scratchpad](#15-restart-reconciliation-warden-overviewjson-moved-out-of-the-session-specific-scratchpad) | Fixed + partially validated (negative cases confirmed live; true-positive resume path and dashboard-URL-survives-restart still open) |
-| 16 | [Large load-buffer/paste-buffer content displays as fragmented before submit](#16-large-load-bufferpaste-buffer-content-displays-as-fragmented-before-submit--confirmed-cosmetic-not-a-content-loss-bug) | Checked, confirmed cosmetic only — no fix needed |
+| 16 | [Large load-buffer/paste-buffer content displays as fragmented before submit](#16-large-load-bufferpaste-buffer-content-displays-as-fragmented-before-submit--confirmed-cosmetic-not-a-content-loss-bug) | **Superseded by #18** — the deferred risk was real; the mechanism is no longer used |
+| 17 | [`bin/watch-windows.sh` can't detect any marker — bug 1c regressed into the script](#17-binwatch-windowssh-cant-detect-any-marker--bug-1c-regressed-into-the-script) | **Fixed** (`bin/watch-windows.sh` + `test/marker-detection.sh`) |
+| 18 | [`paste-buffer` and long `send-keys` silently submit only a fragment](#18-paste-buffer-and-long-send-keys-silently-submit-only-a-fragment--reopens-16) | **Fixed** (`bin/send-to-window.sh` + `SKILL.md` + `agents/deputy.md`), verified live with a 504-line payload |
+| 19 | [`tmux new-window` rejects `-x`/`-y` and new windows don't inherit session size](#19-tmux-new-window-rejects--x-y-and-new-windows-dont-inherit-session-size) | **Fixed** (`bin/new-window.sh` + `SKILL.md` + `agents/deputy.md`), reproduced and verified |
+| 20 | [Unsent text accumulates in specialist input boxes](#20-unsent-text-accumulates-in-specialist-input-boxes) | **Mitigated** (`bin/send-to-window.sh` clears + verifies), verified live; origin still unexplained |
 
 ---
 
@@ -697,3 +701,211 @@ raises — an accidental `Enter` landing mid-paste, submitting only a
 fragment — hasn't been tested. Low priority given the submit-path result
 above, but worth a quick look if a future run ever shows a Deputy acting
 on a suspiciously partial prompt.
+
+---
+
+# Issues found running Warden on a real production task
+
+Live run, 2026-08-31: `pulse-customer-search` — adding customer-ID search to
+the Pulse dashboard's Fleet Overview page, in the `voice-agent-studio`
+monorepo. Unlike issues #1–#16 (found against a throwaway scratch app), these
+surfaced on a real task in a real repo with a real human waiting on the
+answer. All four were hit live and worked around during the run; none are
+theoretical. Two of them were found *independently by both the Warden and the
+Deputy*, which is itself the useful signal — they're not operator error.
+
+## 17. `bin/watch-windows.sh` can't detect any marker — bug 1c regressed into the script
+
+**This is issue #1 coming back through a door that didn't exist when #1 was
+fixed.** #1 was closed "Fixed (in `SKILL.md`)" — the fix lived in prose
+describing how a Warden should scrape panes. Issue #13 then moved that job
+into a real script, `bin/watch-windows.sh`, and the script reimplemented the
+regex with the anchor bug still in it.
+
+`bin/watch-windows.sh:114`:
+
+```sh
+marker_line="$(printf '%s' "$marker_block" | grep -m1 -E '^(⏺ )?(QUESTION-FOR-WARDEN|TASK-DONE|QUESTION|DONE|POSITION):' || true)"
+```
+
+The regex admits exactly two shapes: a bare line-start marker, or one
+prefixed with Claude Code's `⏺ ` turn glyph. But the glyph only prefixes the
+**first** line of an assistant turn; every subsequent line is indented **two
+spaces**. `QUESTION-FOR-WARDEN:` and `TASK-DONE:` are, by the protocol's own
+design, written *at the end of* a long report — so they are always
+continuation lines, always two-space indented, and therefore never match.
+
+This is precisely bug 1c again. #1's fix had two halves: search the whole
+block from the last `⏺` to the end of the pane (the line-*range* half, which
+`watch-windows.sh` does correctly implement via `awk`), and don't require the
+glyph on the marker's own line (the per-line-*regex* half, which it lost).
+
+**Observed live, whole run.** The Warden's `Monitor` received *only* `STALL`
+lines and not one single `EVENT`, including at the exact moment a
+fully-formed `QUESTION-FOR-WARDEN:` carrying nine consolidated council
+questions was sitting plainly in the Deputy's pane. Every "stall" in that run
+was a real marker the watcher couldn't see. The Deputy hit the identical bug
+watching its own council windows, diagnosed it independently, and replaced
+`warden-watch` with its own whitespace-tolerant detector mid-run.
+
+**Severity is higher than "noisy".** A `STALL` is recoverable — `SKILL.md`
+sends the Warden to Otto, who reads the pane and finds the marker. But
+`watch-windows.sh` also exits on `TASK-DONE:` so the Monitor ends on its own;
+since that can never match, **the watch never terminates and a Warden relying
+on it is never told a task finished.** The whole "event-driven, don't pay for
+a check unless something changed" design from #13 silently degrades to
+"stall-driven, pay Otto for every check."
+
+**Fix**: allow leading whitespace and make the glyph optional-with-spacing on
+both the detection and the exit test:
+
+```sh
+grep -m1 -E '^[[:space:]]*(⏺[[:space:]]*)?(QUESTION-FOR-WARDEN|TASK-DONE|QUESTION|DONE|POSITION):'
+```
+
+Worth also adding a regression test that feeds the script a captured pane
+containing a two-space-indented `TASK-DONE:` — all three of #1's bugs and
+this one would have been caught by a single such fixture.
+
+## 18. `paste-buffer` and long `send-keys` silently submit only a fragment — reopens #16
+
+#16 tested this and closed it "cosmetic only", but explicitly deferred one
+case: *"the theoretical risk it raises — an accidental `Enter` landing
+mid-paste, submitting only a fragment — hasn't been tested. Low priority
+[...] worth a quick look if a future run ever shows a Deputy acting on a
+suspiciously partial prompt."*
+
+A future run showed exactly that. **The risk is real, and it is worse than
+#16 framed it — no accidental Enter is required.**
+
+**Warden → Deputy, reproduced live.** `SKILL.md` Step 5's prescribed
+mechanism (`load-buffer` + `paste-buffer`, then a *separate, deliberate,
+correctly-sequenced* `Enter`) was used to send a 519-line prompt
+(`deputy.md`'s body + the task block). The Deputy received only the tail,
+beginning mid-sentence. Its own first words were:
+
+> "Your message came through truncated — it starts mid-sentence ("ones.-
+> Verification expectations: ..."), so I'm missing the actual task."
+
+Credit where due: the Deputy detected the truncation and said so rather than
+guessing at the task — but it had already burned a turn orienting itself, and
+a less careful persona would have silently proceeded on a fragment.
+
+**Deputy → specialists, same failure, independently.** Briefing Mara/Ivy/Rex
+with the same mechanism, the Deputy observed the content collapse into a
+"paste again to expand" placeholder and submit only the fragment `E: yet.`.
+
+**Long `send-keys` fails identically.** Not a `paste-buffer`-specific bug —
+the TUI treats a sufficiently long `send-keys` string as a bracketed paste
+and collapses it the same way.
+
+**Reliable workaround, converged on independently by both Warden and Deputy**:
+write the full prompt to a file, then `send-keys` a single short line
+directing the target to read it, e.g. `Read <path> in full now and act on
+it.` This delivers identical content with no size ceiling, and has the side
+benefit that the prompt survives on disk for inspection. Every specialist and
+every Warden→Deputy message in this run was delivered this way after the
+first failure.
+
+**`SKILL.md` still prescribes the broken mechanism** ("Paste via
+`load-buffer`/`paste-buffer`, not inlined `send-keys`") and should be changed
+to the file-directive pattern.
+
+## 19. `tmux new-window` rejects `-x`/`-y` and new windows don't inherit session size
+
+**Provenance: Deputy-reported; the Warden did not independently reproduce
+this one.** Recorded at the Deputy's word, unlike #17, #18 and #20 which the
+Warden observed directly. Verify before acting on it.
+
+`SKILL.md` sizes sessions generously at creation (`-x 220 -y 3000`) because
+Claude Code's TUI keeps no real scrollback, so an undersized window loses
+output permanently (issue #3). That reasoning applies just as much to each
+specialist *window*, but on tmux 3.7b `new-window` rejects `-x`/`-y`, and new
+windows do not inherit their session's dimensions — the Deputy reported its
+council windows coming up **166x37**, which would have silently destroyed
+pane visibility exactly as #3 describes.
+
+Worked around with an explicit `resize-window` per window after creation,
+which the Deputy reported verifying at 220x3000.
+
+## 20. Unsent text accumulates in specialist input boxes
+
+Observed directly by the Warden in the Deputy's own window on three separate
+occasions during this run, with text sitting in the input box unsubmitted:
+`wait for the POSITIONs and consolidate them`, and later `keep going`. The
+Deputy independently reported the same condition in Mara's, Ivy's and Rex's
+windows, and adopted clearing the line before sending anything as standard
+practice.
+
+**Origin is unexplained and should not be guessed at.** Neither the Warden
+nor the Deputy typed these into those windows deliberately. What is confirmed
+is the *consequence*: a subsequent `send-keys` concatenates onto the stray
+text rather than replacing it, so the target receives a corrupted message —
+and in one observed case the Deputy's window had a real instruction sitting
+unsent, meaning it was idle when it appeared to have been told to continue.
+
+**Mitigation in use**: clear the input line before every send. A proper fix
+needs the origin understood first — worth capturing a pane immediately before
+and after a `send-keys`+`Enter` pair to see whether the residue is
+send-keys's own echo, a queued-message artifact, or something else.
+
+
+---
+
+## Fixes applied 2026-09-01
+
+All four issues above were fixed in one pass, after the run that surfaced
+them. Each fix was verified against a real Claude Code TUI in tmux, not just
+reasoned about — the whole point of this file is that this mechanism's bugs
+are invisible to inspection.
+
+**#17 — marker detection.** `bin/watch-windows.sh` now matches
+`^[[:space:]]*(⏺[[:space:]]*)?(MARKER):` on both the detection and the
+DONE-family exit test, and normalises the captured line. The real fix is
+`test/marker-detection.sh`: a fixture of captured pane shapes covering all
+four historical bugs — glyph-prefixed markers, indented continuation markers
+far below their glyph, the prompt text naming a marker before any work
+(which must NOT match), and DONE-vs-POSITION exit behaviour. Confirmed the
+old regex fails that fixture and the new one passes 10/10. This bug returned
+three times because the logic lived inline in a polling loop with nothing to
+test it against; now it has one.
+
+**#18 and #20 — message delivery.** These shared a root cause: *there was no
+reliable way to put a message into a Claude Code TUI window*. `bin/send-to-window.sh`
+(`warden-send`) is that way. It clears the input box first, spills anything
+long to a file and sends only a short directive naming it, presses Enter, and
+verifies the text actually left the prompt line — retrying, then exiting
+non-zero rather than reporting a phantom delivery.
+
+Verified live against a real `claude` process: a 504-line payload arrived
+intact (the agent quoted both its first and last marker lines — the exact
+case that previously arrived as its last two lines); deliberately planted
+residue was cleared and the agent received only the clean message, with no
+concatenation; and every failure path exits non-zero.
+
+Two bugs in the fix itself were caught by that testing and are worth
+recording, because both would have made it useless:
+- The emptiness check read Claude Code's rotating placeholder
+  (`❯ Try "refactor <filepath>"`) as pending text, so every send would have
+  looked like a failure. It now tests that *our specific text* left the
+  prompt line, which is placeholder-agnostic.
+- The "does this message contain a newline" guard used `grep -q $'\n'`, which
+  matches every line, so every message spilled to a file. Now a `case` glob.
+
+**#19 — window sizing.** `bin/new-window.sh` (`warden-window`) creates the
+session or window, resizes explicitly, and verifies with `display-message`,
+exiting non-zero if the window did not reach the requested size. Reproduced
+the original failure and confirmed the second window of a session now comes
+up 220x3000 rather than 166x37.
+
+**Docs.** `SKILL.md` and `agents/deputy.md` no longer describe the broken
+mechanisms at all. Both now mandate `warden-send` and `warden-window`, and
+both say explicitly that the exit code must be checked — an undelivered
+message that is treated as delivered is the failure mode that made these
+bugs expensive rather than merely annoying.
+
+**Still open:** #20's *origin* is unexplained. The mitigation clears residue
+reliably, but nobody has established where the unsent text comes from. Worth
+capturing a pane immediately before and after a `send-keys`+`Enter` pair to
+see whether it is send-keys' own echo, a queued-message artifact, or
+something else.
