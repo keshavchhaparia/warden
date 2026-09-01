@@ -37,11 +37,11 @@ done
 
 echo
 if command -v npm >/dev/null 2>&1; then
-  echo "Linking warden-dashboard, warden-watch, and warden-tokens onto PATH (npm link) ..."
-  (cd "$REPO_DIR" && npm link) && echo "linked: warden-dashboard, warden-watch, and warden-tokens are now on PATH" \
-    || echo "npm link failed or needs sudo — the skill still works without it, falling back to: node $REPO_DIR/bin/warden-dashboard.js, bash $REPO_DIR/bin/watch-windows.sh, and node $REPO_DIR/bin/session-tokens.js"
+  echo "Linking warden-dashboard, warden-watch, warden-watch-state, and warden-tokens onto PATH (npm link) ..."
+  (cd "$REPO_DIR" && npm link) && echo "linked: warden-dashboard, warden-watch, warden-watch-state, and warden-tokens are now on PATH" \
+    || echo "npm link failed or needs sudo — the skill still works without it, falling back to: node $REPO_DIR/bin/warden-dashboard.js, bash $REPO_DIR/bin/watch-windows.sh, bash $REPO_DIR/bin/watch-state.sh, and node $REPO_DIR/bin/session-tokens.js"
 else
-  echo "npm not found — skipping CLI PATH link. The skill falls back to: node $REPO_DIR/bin/warden-dashboard.js, bash $REPO_DIR/bin/watch-windows.sh, and node $REPO_DIR/bin/session-tokens.js"
+  echo "npm not found — skipping CLI PATH link. The skill falls back to: node $REPO_DIR/bin/warden-dashboard.js, bash $REPO_DIR/bin/watch-windows.sh, bash $REPO_DIR/bin/watch-state.sh, and node $REPO_DIR/bin/session-tokens.js"
 fi
 
 echo
