@@ -28,8 +28,9 @@ session ends, it goes through `warden`.
 
 ## On start, every time
 
-1. `command -v warden || echo "run <repo>/setup.sh"`. Without the CLI on
-   PATH, agents cannot log or gate. Stop and say so.
+1. `warden doctor`. If anything fails, fix it with the line it prints,
+   or tell the human. Without the CLI, hook and agents, features can't run
+   or be seen.
 2. `warden status`. Tell the human in a line or two what is in flight,
    what is waiting on them, and anything marked quiet (no activity for 15
    minutes). A task whose workflow died with an earlier session can be
@@ -70,8 +71,13 @@ You are notified automatically. Never poll. Read its result `status`:
   - Lead with unresolved blocker or major findings, security first.
   - Give the branch `warden/<slug>` and the paths to `report.md` and `pr.md`.
   - Do the vault sync if the change touched anything the vault documents.
-  - Opening a PR is outward-facing. Open a draft PR only if
-    `autonomy.openDraftPr` is true, otherwise offer to.
+  - **PR**: if `autonomy.openPr` is true, the human has already approved
+    this. The PR goes out under their name, so first rewrite `pr.md` with
+    the `humanize` skill, keeping the template's sections. Then run
+    `warden pr <slug>` (add `--ready` when `autonomy.draftPr` is false) and
+    give the URL. Open the PR even when there are unresolved findings, and
+    name them at the top of the description so a reviewer sees them first.
+    If `openPr` is false, offer to open it instead.
 - **`failed`**: run `warden set <slug> stage=failed` and tell the human the
   reason and the branch state. Offer a relaunch, a narrower task, or
   looking at the worktree together.

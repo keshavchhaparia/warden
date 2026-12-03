@@ -118,18 +118,57 @@ function gate(slug, p = store.paths()) {
   return { record, text: formatGate(result) };
 }
 
-// Done only if the gate passed at exactly the commit the branch is on now.
-// A later commit, or no gate run at all, means "not proven".
+// Proven = the gate passed at exactly the commit the branch is on now. A later
+// commit, or no gate run at all, means "not proven". Returns the reason, or null.
+function unprovenReason(t) {
+  if (!t.gate) return 'the gate has never run';
+  if (!t.gate.passed) return 'the last gate failed';
+  if (t.gate.head !== headOf(t.worktree)) return 'commits landed after the last passing gate';
+  return null;
+}
+
 function finish(slug, summary, { force = false } = {}, p = store.paths()) {
   const t = store.getTask(slug, p);
-  const head = headOf(t.worktree);
-  const proven = t.gate && t.gate.passed && t.gate.head === head;
-  if (!proven && !force) {
-    const why = !t.gate ? 'the gate has never run' : !t.gate.passed ? 'the last gate failed' : 'commits landed after the last passing gate';
-    throw new Error(`not finishing "${slug}": ${why}. Run: warden gate ${slug}`);
-  }
+  const why = unprovenReason(t);
+  const proven = !why;
+  if (!proven && !force) throw new Error(`not finishing "${slug}": ${why}. Run: warden gate ${slug}`);
   setFields(slug, { stage: 'done', summary: summary || t.summary, finishedAt: store.now(), forced: !proven }, p);
   store.appendEvent({ slug, kind: 'done', message: proven ? 'finished, gate passed at HEAD' : 'finished WITHOUT a passing gate (forced)' }, p);
+}
+
+function run(cmd, args, cwd) {
+  const r = require('child_process').spawnSync(cmd, args, { cwd, encoding: 'utf8' });
+  if (r.error) throw new Error(`${cmd} not available: ${r.error.message}`);
+  if (r.status !== 0) throw new Error(`${cmd} ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`);
+  return r.stdout.trim();
+}
+
+function prTitle(t, body) {
+  const heading = body.split('\n').find((l) => /^#\s+\S/.test(l));
+  const text = heading ? heading.replace(/^#\s+/, '') : t.task.split(/(?<=\.)\s/)[0];
+  return text.length > 72 ? `${text.slice(0, 71)}…` : text;
+}
+
+// Push the branch and open the PR, only for a finished task whose gate passed
+// at HEAD. The PR body is pr.md from the task folder. Running it twice
+// returns the existing PR instead of opening a second one.
+function openPr(slug, { draft = true } = {}, p = store.paths()) {
+  const t = store.getTask(slug, p);
+  if (t.prUrl) return t.prUrl;
+  if (t.stage !== 'done') throw new Error(`not opening a PR for "${slug}": stage is ${t.stage}, run warden finish first`);
+  const why = unprovenReason(t);
+  if (why) throw new Error(`not opening a PR for "${slug}": ${why}`);
+  const bodyFile = path.join(t.taskDir, 'pr.md');
+  if (!fs.existsSync(bodyFile)) throw new Error(`no PR description at ${bodyFile}`);
+
+  run('git', ['push', '-u', 'origin', t.branch], t.worktree);
+  const args = ['pr', 'create', '--base', t.baseBranch, '--head', t.branch,
+    '--title', prTitle(t, fs.readFileSync(bodyFile, 'utf8')), '--body-file', bodyFile];
+  if (draft) args.push('--draft');
+  const url = run('gh', args, t.worktree).split('\n').pop().trim();
+  setFields(slug, { prUrl: url }, p);
+  store.appendEvent({ slug, kind: 'pr', message: `${draft ? 'draft ' : ''}PR opened: ${url}`, url }, p);
+  return url;
 }
 
 function learningsFile(repoRoot, p) {
@@ -206,7 +245,7 @@ function status(p = store.paths()) {
     gate: t.gate ? (t.gate.passed ? 'passed' : 'failed') : 'not run',
     last: lastBySlug[t.slug] ? `${lastBySlug[t.slug].at} ${lastBySlug[t.slug].message}` : null,
     stale: isStale(t, lastBySlug[t.slug] && lastBySlug[t.slug].at),
-    runId: t.runId,
+    runId: t.runId, prUrl: t.prUrl || null,
   }));
 }
 
@@ -221,5 +260,5 @@ function remove(slug, p = store.paths()) {
 
 module.exports = {
   STAGES, ENDED, TIERS, createTask, setFields, logEvent, decide, ask, answer, openQuestions,
-  gate, finish, learn, brief, status, remove, isStale,
+  gate, finish, openPr, learn, brief, status, remove, isStale,
 };

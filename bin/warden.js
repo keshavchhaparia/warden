@@ -26,6 +26,7 @@ Tasks
   questions                            open questions across every task
   gate <slug>                          run setup + checks in the worktree; exit 1 on failure
   finish <slug> [--summary "<text>"] [--force]   mark done (needs a passing gate at HEAD)
+  pr <slug> [--ready]                  push the branch and open a PR (draft unless --ready); needs done + gate at HEAD
   set <slug> key=value ...             set runId, stage, summary
   status [--json]                      every task, stage, gate, last activity
   remove <slug>                        remove the worktree (branch is kept)
@@ -39,6 +40,7 @@ Dashboard
   serve [--lan] [--port n]             run the dashboard server in the foreground
 
 Setup
+  doctor                               check this install end to end, with a fix for each problem
   hook                                 PostToolUse hook entry (reads JSON on stdin)
   where                                print this install's root (for workflow paths)`;
 
@@ -105,6 +107,16 @@ async function main() {
     case 'finish':
       tasks.finish(need(pos[0], 'slug'), flags.summary === true ? null : flags.summary, { force: !!flags.force });
       return print('done');
+    case 'pr':
+      return print(tasks.openPr(need(pos[0], 'slug'), { draft: !flags.ready }));
+    case 'doctor': {
+      const doctor = require('../src/doctor');
+      const info = store.readJson(store.paths().server, null);
+      const results = doctor.checks({ healthy: !!info && await server.healthy(info.port) });
+      print(doctor.format(results));
+      process.exitCode = results.every((r) => r.ok) ? 0 : 1;
+      return;
+    }
     case 'set': {
       const slug = need(pos[0], 'slug');
       const fields = {};

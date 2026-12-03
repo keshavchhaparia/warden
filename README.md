@@ -65,8 +65,11 @@ policy/default.json   tiers, one-way doors, autonomy, repair limits
 ```
 
 Per-repo overrides go in the file `warden policy <repo>` prints. That is
-where you set `checks` when they can't be detected, or turn on
-`autonomy.openDraftPr`.
+where you set `checks` when they can't be detected, or change
+`autonomy.openPr` / `autonomy.draftPr` (default: open PRs, as drafts).
+
+`warden doctor` checks the whole install (CLI, skill, agents, hook,
+dashboard, gh sign-in) and prints a fix for anything broken.
 
 ## Lessons kept from v1
 

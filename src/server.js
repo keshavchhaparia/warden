@@ -160,4 +160,4 @@ async function ensureServer({ lan = false, p = store.paths(), entry }) {
   throw new Error('dashboard server did not start; run `warden serve` in a terminal to see why');
 }
 
-module.exports = { createServer, serve, ensureServer, DEFAULT_PORT };
+module.exports = { createServer, serve, ensureServer, healthy, DEFAULT_PORT };

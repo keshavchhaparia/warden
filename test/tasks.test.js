@@ -152,3 +152,58 @@ test('status flags an active task with no events for 15 minutes as stale', () =>
   assert.strictEqual(tasks.isStale({ stage: 'awaiting-decision', updatedAt: old }, old), false);
   assert.strictEqual(tasks.isStale({ stage: 'done', updatedAt: old }, old), false);
 });
+
+// A bare repo as `origin` and a stub `gh` on PATH, so a PR can be "opened"
+// without touching GitHub. The stub records its arguments and prints a URL.
+function withFakeRemote(repo) {
+  const { execFileSync } = require('child_process');
+  const bare = tmpdir('warden-origin-');
+  execFileSync('git', ['init', '-q', '--bare', bare]);
+  repo.git('remote', 'add', 'origin', bare);
+  const bin = tmpdir('warden-bin-');
+  const log = path.join(bin, 'gh-args.json');
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/usr/bin/env node\nrequire('fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));\nconsole.log('https://github.com/acme/demo/pull/7');\n`, { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  return { bare, ghArgs: () => JSON.parse(fs.readFileSync(log, 'utf8')), restore: () => { process.env.PATH = oldPath; } };
+}
+
+test('pr refuses unless the task is done with a passing gate at HEAD', () => {
+  const p = tempHome();
+  const t = newTask(p, tempRepo());
+  fs.writeFileSync(path.join(t.taskDir, 'pr.md'), '# Add a thing\n\nBody');
+  assert.throws(() => tasks.openPr('demo', {}, p), /stage is plan/);
+  tasks.gate('demo', p);
+  tasks.finish('demo', 'ok', {}, p);
+  commitFile(t.worktree, 'late.txt', 'after finish');
+  assert.throws(() => tasks.openPr('demo', {}, p), /commits landed after the last passing gate/);
+});
+
+test('pr pushes the branch, opens a draft with pr.md, records the URL, and is idempotent', () => {
+  const p = tempHome();
+  const repo = tempRepo();
+  const remote = withFakeRemote(repo);
+  try {
+    const t = newTask(p, repo);
+    commitFile(t.worktree, 'feature.txt', 'done');
+    fs.writeFileSync(path.join(t.taskDir, 'pr.md'), '# Add PATCH /todos/:id\n\nWhat and why.');
+    tasks.gate('demo', p);
+    tasks.finish('demo', 'ok', {}, p);
+
+    const url = tasks.openPr('demo', {}, p);
+    assert.strictEqual(url, 'https://github.com/acme/demo/pull/7');
+    const args = remote.ghArgs();
+    assert.deepStrictEqual(args.slice(0, 6), ['pr', 'create', '--base', 'main', '--head', 'warden/demo']);
+    assert.strictEqual(args[args.indexOf('--title') + 1], 'Add PATCH /todos/:id');
+    assert.ok(args.includes('--draft'));
+    const pushed = require('child_process').execFileSync('git', ['branch', '--list', 'warden/demo'], { cwd: remote.bare, encoding: 'utf8' });
+    assert.match(pushed, /warden\/demo/);
+    assert.strictEqual(store.readState(p).tasks.demo.prUrl, url);
+    assert.strictEqual(store.readEvents(p).at(-1).kind, 'pr');
+
+    repo.git('remote', 'remove', 'origin'); // any second push would now fail
+    assert.strictEqual(tasks.openPr('demo', {}, p), url, 'second call returns the recorded PR');
+  } finally {
+    remote.restore();
+  }
+});

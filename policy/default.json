@@ -15,7 +15,8 @@
   ],
   "autonomy": {
     "confirmTierL": true,
-    "openDraftPr": false
+    "openPr": true,
+    "draftPr": true
   },
   "maxRepairRounds": 3,
   "maxReviewRounds": 2,
