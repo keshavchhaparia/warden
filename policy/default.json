@@ -1,0 +1,25 @@
+{
+  "tiers": {
+    "S": "One module, roughly under 100 changed lines, no schema, auth, billing, telephony, infra or env-var change.",
+    "M": "Several modules, a new endpoint or page, or both backend and frontend. No one-way door beyond what the plan flags.",
+    "L": "Touches a one-way door (schema, auth, billing, telephony, infra), adds a service, or changes how something scales or deploys."
+  },
+  "oneWayDoors": [
+    "Database migrations or any schema change to stored data",
+    "Authentication, authorization or permission logic",
+    "Billing, payments or anything that charges money",
+    "Placing real phone calls (PSTN) or other actions that cost money or reach customers",
+    "Infrastructure, CI/CD or deploy configuration",
+    "Secrets, credentials or environment variables that production reads",
+    "Deleting data or files that are not test fixtures"
+  ],
+  "autonomy": {
+    "confirmTierL": true,
+    "openDraftPr": false
+  },
+  "maxRepairRounds": 3,
+  "maxReviewRounds": 2,
+  "checkTimeoutSec": 900,
+  "setup": null,
+  "checks": null
+}

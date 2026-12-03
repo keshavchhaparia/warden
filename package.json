@@ -1,31 +1,20 @@
 {
   "name": "warden",
-  "version": "0.1.0",
-  "description": "The single point of contact for a council-of-architects + build-team subagent pipeline in Claude Code (the `warden` skill) — you talk to the Warden, it relays everything. Includes a zero-dependency CLI that renders the live status dashboard the skill publishes as it runs.",
+  "version": "2.0.0",
+  "description": "One point of contact for many features at once: a thin harness over Claude Code workflows, with on-disk memory, a mechanical done-gate and a real-time dashboard.",
   "license": "UNLICENSED",
   "private": true,
   "type": "commonjs",
   "bin": {
-    "warden-dashboard": "bin/warden-dashboard.js",
-    "warden-watch": "bin/watch-windows.sh",
-    "warden-watch-state": "bin/watch-state.sh",
-    "warden-tokens": "bin/session-tokens.js",
-    "warden-send": "bin/send-to-window.sh",
-    "warden-window": "bin/new-window.sh"
+    "warden": "bin/warden.js"
   },
-  "main": "src/render.js",
-  "files": [
-    "bin",
-    "src",
-    "agents",
-    "SKILL.md",
-    "README.md",
-    "ISSUES.md",
-    "setup.sh"
-  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "files": ["bin", "src", "agents", "workflows", "policy", "SKILL.md", "README.md", "setup.sh"],
   "engines": {
     "node": ">=18"
   },
   "dependencies": {},
-  "keywords": ["claude-code", "subagents", "tmux", "orchestration", "dashboard"]
+  "keywords": ["claude-code", "harness", "workflows", "agents", "dashboard"]
 }
