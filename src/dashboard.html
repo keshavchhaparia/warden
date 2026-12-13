@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warden</title>
+<style>
+  :root { --bg:#f7f6f2; --fg:#1c1c1a; --mute:#6f6d66; --line:#e3e0d7; --card:#fff;
+          --ok:#2f7d4f; --okbg:#e4f2e9; --warn:#a86a12; --warnbg:#fbf0dc; --bad:#b23b3b; --badbg:#f7e3e3;
+          --accent:#2b5c8a; --accentbg:#e5edf6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#151514; --fg:#ecebe6; --mute:#9a988f; --line:#2c2b28; --card:#1d1d1b;
+            --okbg:#1c3325; --warnbg:#3a2c14; --badbg:#3b1d1d; --accentbg:#1b2a3a; --ok:#6cc08f; --warn:#e0a54b; --bad:#e07a7a; --accent:#7fb0e0; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:14px 24px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+  header h1 { font-size:17px; margin:0; letter-spacing:.01em; }
+  .conn { font-size:12px; color:var(--mute); display:flex; align-items:center; gap:6px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--bad); }
+  .dot.live { background:var(--ok); box-shadow:0 0 0 3px var(--okbg); }
+  .counts { margin-left:auto; color:var(--mute); font-size:13px; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:20px; padding:20px 24px; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:0 0 10px; }
+  .needs { background:var(--warnbg); border:1px solid var(--warn); border-radius:8px; padding:12px 14px; margin-bottom:18px; }
+  .needs h2 { color:var(--warn); }
+  .needs .q { margin:6px 0; }
+  .needs .q b { font-family:ui-monospace,Menlo,monospace; font-size:12px; }
+  .tasks { display:grid; gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; cursor:pointer; }
+  .card.sel { outline:2px solid var(--accent); }
+  .card.ended { opacity:.72; }
+  .top { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .slug { font-weight:600; font-family:ui-monospace,Menlo,monospace; font-size:13.5px; }
+  .chip { font-size:11.5px; font-weight:600; padding:1px 8px; border-radius:10px; background:var(--accentbg); color:var(--accent); }
+  .chip.ok { background:var(--okbg); color:var(--ok); } .chip.bad { background:var(--badbg); color:var(--bad); }
+  a.chip { text-decoration:none; }
+  .chip.warn { background:var(--warnbg); color:var(--warn); } .chip.mute { background:transparent; border:1px solid var(--line); color:var(--mute); }
+  .repo { color:var(--mute); font-size:12.5px; margin-left:auto; }
+  .desc { margin:6px 0 10px; }
+  .steps { display:flex; gap:4px; margin:8px 0; }
+  .steps div { flex:1; height:6px; border-radius:3px; background:var(--line); }
+  .steps div.done { background:var(--ok); } .steps div.now { background:var(--accent); animation:pulse 1.6s infinite; }
+  .steps div.wait { background:var(--warn); }
+  @keyframes pulse { 50% { opacity:.45; } }
+  .stepnames { display:flex; gap:4px; font-size:10.5px; color:var(--mute); }
+  .stepnames span { flex:1; text-align:center; }
+  .last { font-size:12.5px; color:var(--mute); margin-top:8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .summary { margin-top:8px; font-size:13px; border-top:1px solid var(--line); padding-top:8px; white-space:pre-wrap; }
+  .feed { background:var(--card); border:1px solid var(--line); border-radius:8px; max-height:calc(100vh - 110px); overflow:auto; position:sticky; top:70px; }
+  .feed .row { padding:7px 12px; border-bottom:1px solid var(--line); font-size:12.5px; }
+  .feed .row.fresh { animation:flash 1.2s ease-out; }
+  @keyframes flash { from { background:var(--accentbg); } to { background:transparent; } }
+  .feed .meta { color:var(--mute); font-size:11.5px; display:flex; gap:6px; }
+  .feed .msg { word-break:break-word; }
+  .feed .k-question .msg, .feed .k-gate.bad .msg { color:var(--bad); font-weight:600; }
+  .feed .k-done .msg, .feed .k-pr .msg, .feed .k-gate.ok .msg { color:var(--ok); font-weight:600; }
+  .feed .k-activity .msg { font-family:ui-monospace,Menlo,monospace; font-size:11.5px; color:var(--mute); }
+  .feedhead { display:flex; align-items:center; padding:10px 12px; border-bottom:1px solid var(--line); }
+  .feedhead button { margin-left:auto; font-size:12px; background:none; border:1px solid var(--line); color:var(--fg); border-radius:5px; padding:2px 8px; cursor:pointer; }
+  .empty { color:var(--mute); padding:30px; text-align:center; border:1px dashed var(--line); border-radius:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Warden</h1>
+  <div class="conn"><span class="dot" id="dot"></span><span id="connText">connecting…</span></div>
+  <div class="counts" id="counts"></div>
+</header>
+<main>
+  <section>
+    <div id="needs"></div>
+    <h2>Tasks</h2>
+    <div class="tasks" id="tasks"></div>
+  </section>
+  <aside>
+    <div class="feed">
+      <div class="feedhead"><h2 style="margin:0" id="feedTitle">Live activity</h2><button id="clearSel" hidden>show all</button></div>
+      <div id="feed"></div>
+    </div>
+  </aside>
+</main>
+<script>
+const STEPS = ['plan', 'build', 'test', 'review', 'report', 'done'];
+const ENDED = ['done', 'stopped', 'failed'];
+const MAX_FEED = 400;
+let state = { tasks: {} };
+let events = [];
+let selected = null;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function ago(iso) {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+function lastEvent(slug) {
+  for (let i = events.length - 1; i >= 0; i--) if (events[i].slug === slug) return events[i];
+  return null;
+}
+
+function stepBar(stage) {
+  const waiting = stage === 'awaiting-decision';
+  const idx = waiting ? 0 : STEPS.indexOf(stage);
+  const bars = STEPS.map((s, i) => {
+    let cls = '';
+    if (stage === 'done' || i < idx) cls = 'done';
+    else if (i === idx) cls = waiting ? 'wait' : (ENDED.includes(stage) ? '' : 'now');
+    return `<div class="${cls}" title="${s}"></div>`;
+  }).join('');
+  return `<div class="steps">${bars}</div><div class="stepnames">${STEPS.map((s) => `<span>${s}</span>`).join('')}</div>`;
+}
+
+function stageChip(t, stale) {
+  if (t.stage === 'awaiting-decision') return '<span class="chip warn">needs you</span>';
+  if (t.stage === 'done') return `<span class="chip ok">done${t.forced ? ' (unproven)' : ''}</span>`;
+  if (t.stage === 'failed') return '<span class="chip bad">failed</span>';
+  if (t.stage === 'stopped') return '<span class="chip mute">stopped</span>';
+  return `<span class="chip">${esc(t.stage)}</span>${stale ? ' <span class="chip warn">quiet 15m+</span>' : ''}`;
+}
+
+function gateChip(g) {
+  if (!g) return '<span class="chip mute">gate not run</span>';
+  const detail = (g.checks || []).map((c) => `${c.name}:${c.exitCode === 0 ? 'ok' : 'fail'}`).join(' ');
+  return `<span class="chip ${g.passed ? 'ok' : 'bad'}" title="${esc(detail)}">gate ${g.passed ? 'passed' : 'failed'}</span>`;
+}
+
+function renderTasks() {
+  const tasks = Object.values(state.tasks).sort((a, b) =>
+    (ENDED.includes(a.stage) - ENDED.includes(b.stage)) || b.updatedAt.localeCompare(a.updatedAt));
+  const active = tasks.filter((t) => !ENDED.includes(t.stage)).length;
+  $('counts').textContent = `${active} active · ${tasks.length - active} finished`;
+
+  const open = tasks.flatMap((t) => t.questions.filter((q) => q.status === 'open').map((q) => ({ slug: t.slug, ...q })));
+  $('needs').innerHTML = open.length
+    ? `<div class="needs"><h2>Needs you (${open.length}): answer in your Warden chat</h2>${open.map((q) =>
+        `<div class="q"><b>${esc(q.slug)} ${esc(q.id)}</b> ${esc(q.question)}</div>`).join('')}</div>`
+    : '';
+
+  if (!tasks.length) {
+    $('tasks').innerHTML = '<div class="empty">No tasks yet. Ask your Warden for a feature and it will appear here.</div>';
+    return;
+  }
+  $('tasks').innerHTML = tasks.map((t) => {
+    const last = lastEvent(t.slug);
+    const lastAt = last ? last.at : t.updatedAt;
+    const stale = !ENDED.includes(t.stage) && t.stage !== 'awaiting-decision' && Date.now() - Date.parse(lastAt) > 15 * 60_000;
+    return `<div class="card ${ENDED.includes(t.stage) ? 'ended' : ''} ${selected === t.slug ? 'sel' : ''}" data-slug="${esc(t.slug)}">
+      <div class="top"><span class="slug">${esc(t.slug)}</span><span class="chip">${esc(t.tier)}</span>${stageChip(t, stale)} ${gateChip(t.gate)}${t.prUrl ? ` <a class="chip ok" href="${esc(t.prUrl)}" target="_blank" rel="noopener">PR ↗</a>` : ''}
+        <span class="repo">${esc(t.repo.split('/').pop())} · ${esc(t.branch)}</span></div>
+      <div class="desc">${esc(t.task)}</div>
+      ${stepBar(t.stage)}
+      <div class="last" data-at="${esc(lastAt)}">${last ? `${esc(last.role ? last.role + ': ' : '')}${esc(last.message)} · <span class="ago">${ago(lastAt)}</span>` : ''}</div>
+      ${t.summary ? `<div class="summary">${esc(t.summary)}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function feedRow(e, fresh) {
+  const gateCls = e.kind === 'gate' ? (e.passed ? 'ok' : 'bad') : '';
+  return `<div class="row k-${esc(e.kind)} ${gateCls} ${fresh ? 'fresh' : ''}">
+    <div class="meta"><span>${esc(e.slug || '')}</span><span>${esc(e.role || e.kind)}</span><span class="ago" data-at="${esc(e.at)}">${ago(e.at)}</span></div>
+    <div class="msg">${esc(e.message)}</div></div>`;
+}
+
+function renderFeed(freshCount = 0) {
+  const list = (selected ? events.filter((e) => e.slug === selected) : events).slice(-MAX_FEED).reverse();
+  $('feed').innerHTML = list.map((e, i) => feedRow(e, i < freshCount)).join('') || '<div class="row"><div class="msg">Nothing yet.</div></div>';
+  $('feedTitle').textContent = selected ? `Activity: ${selected}` : 'Live activity';
+  $('clearSel').hidden = !selected;
+}
+
+$('tasks').addEventListener('click', (ev) => {
+  const card = ev.target.closest('.card');
+  if (!card) return;
+  selected = selected === card.dataset.slug ? null : card.dataset.slug;
+  renderTasks(); renderFeed();
+});
+$('clearSel').addEventListener('click', () => { selected = null; renderTasks(); renderFeed(); });
+
+// Keep "12s ago" honest without waiting for the next event.
+setInterval(() => {
+  document.querySelectorAll('[data-at]').forEach((el) => {
+    const target = el.classList.contains('ago') ? el : el.querySelector('.ago');
+    if (target) target.textContent = ago(el.dataset.at);
+  });
+}, 1000);
+
+function connect() {
+  const token = new URLSearchParams(location.search).get('t');
+  const es = new EventSource(`/events?t=${encodeURIComponent(token)}`);
+  es.addEventListener('open', () => { $('dot').classList.add('live'); $('connText').textContent = 'live'; });
+  es.addEventListener('error', () => { $('dot').classList.remove('live'); $('connText').textContent = 'reconnecting…'; });
+  es.addEventListener('snapshot', (m) => {
+    const d = JSON.parse(m.data);
+    state = d.state; events = d.events;
+    renderTasks(); renderFeed();
+  });
+  es.addEventListener('state', (m) => { state = JSON.parse(m.data); renderTasks(); });
+  es.addEventListener('event', (m) => {
+    const e = JSON.parse(m.data);
+    events.push(e);
+    if (events.length > MAX_FEED * 2) events = events.slice(-MAX_FEED);
+    renderTasks();
+    renderFeed(!selected || e.slug === selected ? 1 : 0);
+  });
+}
+connect();
+</script>
+</body>
+</html>
