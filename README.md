@@ -20,14 +20,45 @@ output, so Warden only adds what is specific to you:
 | Real-time visibility | `warden dashboard` (local server, Server-Sent Events) + a PostToolUse hook |
 | Gets better over time | `warden learn` puts lessons into every future agent's brief |
 
+## Requirements
+
+- Node 18 or later (no npm dependencies)
+- git, and Claude Code with background workflows and subagents
+- The GitHub CLI (`gh`), signed in, if Warden should open PRs
+
 ## Setup
 
 ```sh
 ./setup.sh        # links skill + agents, puts `warden` on PATH, installs the activity hook
+warden doctor     # checks the install and prints a fix for anything broken
 npm test
 ```
 
+`setup.sh` symlinks rather than copies, so the repo stays the live source.
+Re-run it after every `git pull`. The CLI goes into `~/.local/bin` (set
+`WARDEN_BIN_DIR` to change that), which must be on `PATH`.
+
 Then, in any Claude Code session: "warden, build X in ~/code/pulse".
+
+## CLI at a glance
+
+```
+warden new --repo <path> --slug <slug> --tier S|M|L --task "<text>"
+warden status            every task, its stage, gate and last activity
+warden questions         open one-way-door questions across tasks
+warden answer <slug> <qid> "<answer>"
+warden gate <slug>       run the repo's checks in the worktree
+warden finish <slug>     mark done (needs a passing gate at HEAD)
+warden pr <slug>         push the branch and open a draft PR
+warden learn <repo> "<lesson>"
+warden dashboard [--lan] start the live dashboard and print its URL
+warden doctor
+```
+
+`warden` with no arguments prints the full list.
+
+State lives in `~/.claude/warden/` (override with `WARDEN_HOME`). The
+dashboard listens on port 7420 and every URL carries a per-install token.
 
 ## How a feature flows
 
@@ -87,4 +118,4 @@ The lessons that still apply:
   acceptance.json, decisions.md), not through "remember what X said".
 - Polling costs more than the work. Wait on notifications and push events.
 
-The v1 code and its `ISSUES.md` are in git history before the `v2` branch.
+The v1 code and its `ISSUES.md` are kept under the `v1` tag.
